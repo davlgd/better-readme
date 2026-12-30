@@ -78,6 +78,9 @@ A cell that says "link" means that the file points to the one that holds the con
 | Where to ask a question | Yes | The channel for contributors | No |
 | How to report a vulnerability | Link to `SECURITY.md` | Link | No |
 | Changes between versions | Link to the changelog | No | No |
+| Detailed procedure or reference | Link from the relevant step | Link from setup or checks | Add only local constraints |
+| Decision and trade-offs | Link if it affects adoption | Link for contributors | Link when it constrains a change |
+| Translations and supported versions | Identify the active version and link alternatives | Explain how to keep them in sync | Name the scope and the authoritative source |
 | License | Yes | No | No |
 
 Two rows are choices of this project, not a consensus.
@@ -182,22 +185,25 @@ It compares paths with their letter case, as GitHub and Linux do, even on a syst
 | `project/license` | error | The repository has a license file at its root, such as `LICENSE`, `COPYING`, or a `LICENSES/` folder, unless a manifest declares it `UNLICENSED` or proprietary |
 | `project/security-policy` | info | The repository has a `SECURITY.md` telling how to report a vulnerability privately, unless a manifest declares it `UNLICENSED` or proprietary |
 
-**Task evidence.** With the task rule active, `taskChecks` in the JSON report lists each recognized task occurrence before grouping findings or applying inline directives. Each row gives the location, runner, status (`declared`, `missing` or `skipped`) and reason. Unsupported shell syntax may yield no rows at all. The report omits arguments from these rows.
+**Task evidence.** With the task rule active, `taskChecks` in the JSON report lists each recognized task occurrence before grouping findings or applying inline directives. Each row gives the location, runner, `scope`, status (`declared`, `missing` or `skipped`) and reason. The scope names the working directory. It is `.` at the root and `null` for a nested instruction without a working directory. Unsupported shell syntax may yield no rows at all. The report omits arguments from these rows.
 
 Declared and missing tasks cite `manifest`. For a skipped task, look up its reason below.
 
 | Reason | What remains uncertain |
 | --- | --- |
 | `nested-instructions` | The instruction file belongs to a subfolder with its own context. |
-| `changed-directory` | An earlier command may have left the root. |
+| `changed-directory` | An earlier command may have left the selected working directory. |
 | `selection-or-optional` | An option targets another package or folder, or tolerates a missing task. |
 | `unsupported-argument` | The argument may use an expression or an unsupported name. |
 | `incomplete-manifest` | The manifest is inaccessible, dangling, invalid, ambiguous or incomplete. A task folder can also be inaccessible, cyclic or past the traversal limit. |
 | `no-manifest` | No manifest supplies the runner's task list. |
 | `possible-file` | The argument may name a file or path. |
 | `historical` | An older example can refer to a past manifest. |
+| `version-unverified` | The package in scope cannot confirm the group version. |
 
 **Historical examples.** A `history` or `archive` skips current task and inline path checks because its instructions can refer to an earlier revision. Other document rules still apply, including links, security, structure, code blocks, style and duplication.
+
+**Local scope.** A group can name a directory for its task and path evidence. If that directory lacks a manifest, the checker does not use a parent manifest. When the group names a version, the local package must confirm it for these checks. A nested component instruction without an explicit scope still needs manual review. Local links resolve from the document itself.
 
 **Task runners.** The checker knows the tasks of npm, pnpm, Yarn, Bun, Make, just, Mise, Task, Composer, and Deno, in their `run` form. It doesn't read shorthands such as `yarn lint`.
 
@@ -205,8 +211,8 @@ Declared and missing tasks cite `manifest`. For a skipped task, look up its reas
 
 - A command that targets another package or folder
 - The commands that follow a `cd` to another folder than the clone, until a `cd` into a clone of this project, a matching `popd` or the next heading. The checker cannot infer a return from `cd ..` or `cd -`
-- A runner that has no manifest at the root
-- All targets when several Makefiles compete, or a Makefile includes targets or defines them dynamically
+- A runner that has no manifest in the selected working directory
+- All tasks when several supported build files compete for the same runner, or a Makefile includes targets or defines them dynamically
 - All tasks for a runner whose manifest is refused, dangling or unreadable, cannot be parsed or has imports or aliases that make its list incomplete. File tasks also require readable, acyclic folders within the limit of 128 folder visits per task root
 - Commands inside a quoted argument, a substitution or a subshell in parentheses
 - The rest of a block from a here-document, function declaration, `case` construct, unfinished quote or unmatched parenthesis. The scanner also stops at a line longer than 20,000 characters or more than 100 continuations
@@ -223,7 +229,7 @@ Without a clone, the checker accepts the project name or a simple folder name op
 
 **License.** `consistency/license-matches` takes the first line of the License section that names a license as the license of the project. It compares recognized licenses when it can read the files. A refused license source suspends the comparison and appears in `unavailable`. A manifest that cannot be read also leaves private terms uncertain. A readable file without a recognized signature adds no family to the comparison.
 
-**Duplication.** `consistency/no-duplication` sees word-for-word copies. `review/single-source` covers a fact written twice.
+**Duplication.** `consistency/no-duplication` looks for word-for-word copies in the same scope. A language, platform or version separates two files only when both specify a different value. Nested instructions in separate folders need a shared explicit scope for comparison. `review/single-source` covers a fact written twice.
 
 ### Release histories
 
@@ -261,7 +267,7 @@ These rules apply to the files agents load by themselves:
 - The rule files in `.claude/rules/`, `.cursor/rules/`, `.github/instructions/`, and `.devin/rules/`
 - The rule files in `.windsurf/rules/`, the former name of `.devin/rules/`
 
-Agent settings, hooks, and skills aren't read: see [out of scope](#out-of-scope).
+Settings and hooks stay outside the scan. Use a [group](./guide/organization.md#select-a-set-of-documents) to review skills and their references together.
 
 | Rule | Level | Requirement |
 | --- | --- | --- |
@@ -391,6 +397,15 @@ On the page of a repository, GitHub shows the README and the CONTRIBUTING in a c
 | `review/migration` | Can a reader move from the old behavior to the new one and check the result? | A worked before and after, validation steps and limits on recovery |
 | `review/release-evidence` | Do identifiers, dates, links and availability agree for each published line? | Compare the entries with the actual distribution records and flag unavailable evidence |
 
+### Documentation review
+
+| Rule | Question | Evidence |
+| --- | --- | --- |
+| `review/document-map` | Can a reader go from a first result to the right tutorial, procedure, reference or explanation? | Follow a real task from the README and record any wrong turn |
+| `review/variants` | Are supported versions, translations and platforms traceable to their source? | The source revision and the applicable commands and limits for each variant |
+| `review/local-scope` | Can someone determine which instructions apply to a particular component and resolve disagreements? | Applicable files in their actual order, the working directory, local checks and a decision for each conflict |
+| `review/skill-procedure` | Does a skill say when to act, stop, ask and verify the outcome? | Trace one permitted task and one request outside the boundary through its local references |
+
 ### Agent instructions review
 
 | Rule | Question | Evidence |
@@ -437,11 +452,11 @@ The research notes in [`research/`](./research/) list about 120 candidate rules.
 | Dates, versions, and model names in instruction files | Partly: `style/time-bound` | The rule knows words, not dates or version numbers |
 | Kind of project: library, command line, application, list | Declined | One set of rules, with levels to adjust in the configuration |
 | Freshness against releases, documentation linted in the continuous integration, a README written before the code | Declined | Needs the history and the forge, or describes a process that the files don't show |
-| Guides linked from the entry documents | Opt-in, with the `include` option | Following links by default wasn't tried: the option names the guides, or their folders, instead |
+| Guides linked from the entry documents | Opt-in with `include` or `groups` | An anchor check alone leaves the rest of the linked page outside the review |
 | Imports in instruction files, such as `@docs/setup.md`: target, depth, files outside the repository | Declined | Only the import of `AGENTS.md` is checked, by `agents/single-source` |
 | Procedures that belong in a skill rather than in the instruction file | Reviewed, `review/agents-non-obvious` | A judgment on content |
 | Agent settings and hooks, such as `.claude/settings.json` | Declined | Configuration, not documentation, though an attack surface too: dedicated linters such as agnix read them |
-| Agent Skills: `SKILL.md` files | Declined | A specification and validators exist for their format. The checker doesn't discover them: a `SKILL.md` named in `include`, or found in a folder named there, gets the rules of agent instruction files, the `security/` ones included. The walk of a folder doesn't follow symbolic links |
+| Skill metadata and host behavior | Reviewed, `review/skill-procedure` | A `SKILL.md` selected by `include` or `groups` gets instruction checks, including security. Verify the host format separately |
 | Directives that silence nothing, or a `disable` without its `enable` | Declined | Not attempted in this version: only a directive that names an unknown rule is reported |
 | A fix applied by the checker, a baseline of accepted findings, a report in SARIF | Declined | Not attempted in this version |
 | `llms.txt` and documentation sites | Declined | Site level, needs the network |

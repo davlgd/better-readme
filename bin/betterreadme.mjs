@@ -18,6 +18,7 @@ Options:
   --format <human|json>   Output format (default: human). JSON goes to stdout only
   --fail-on <level>       Lowest level that fails the run: error, warning, or info (default: error)
   --config <file>         Configuration file (default: .betterreadme.json in the directory)
+  --explain               Show selected documents, exclusions and limitations
   --draft <file>          Add a Markdown submission relative to the checked directory (repeatable)
   --list-rules            Print every checked rule with its default level, then exit;
                           with --format json, include reviews, options and the checklist
@@ -57,6 +58,7 @@ try {
       format: { type: 'string', default: 'human' },
       'fail-on': { type: 'string', default: 'error' },
       config: { type: 'string' },
+      explain: { type: 'boolean', default: false },
       draft: { type: 'string', multiple: true, default: [] },
       'list-rules': { type: 'boolean', default: false },
       edition: { type: 'string', default: EDITION },
@@ -133,6 +135,35 @@ if (values.format === 'json') {
     process.stdout.write(`${position}  ${paint(colors[finding.level], finding.level.padEnd(7))}  ${printable(finding.message)}  ${paint(2, finding.rule)}\n`);
   }
   for (const path of result.unavailable) process.stdout.write(`Unavailable local source: ${printable(path)}\n`);
+  for (const { group, path, reason } of result.selection.skippedPaths) {
+    process.stdout.write(`Group ${group} skipped requested path ${printable(path)} (${reason})\n`);
+  }
+  for (const { group, path } of result.selection.unmatchedExclusions) {
+    process.stdout.write(`Group ${group} did not use exclusion ${printable(path)}\n`);
+  }
+  if (!values.explain) {
+    for (const { name, files, version, status } of result.selection.groups) {
+      if (!files) process.stdout.write(`Group ${name} selected no files\n`);
+      if (version && status !== 'match') process.stdout.write(`Group ${name} requested version ${version}: ${status}\n`);
+    }
+  }
+  if (values.explain) {
+    for (const { name, files, version, versionSource, unscoped, status } of result.selection.groups) {
+      const evidence = version ? `, requested version ${version}: ${status}` : '';
+      const source = versionSource ? ` from ${printable(versionSource)}` : '';
+      const skipped = unscoped ? `, ${unscoped} nested without scope` : '';
+      process.stdout.write(`\nGroup ${name} (${files} files${evidence}${source}${skipped})\n`);
+    }
+    for (const { path, kind, group, scope, version } of result.documents) {
+      const details = [kind, group, scope && `scope=${scope}`, version && `version=${version}`].filter(Boolean).join(', ');
+      process.stdout.write(`Selected ${printable(path)} (${printable(details)})\n`);
+    }
+    for (const { path, reason, group } of result.selection.excluded) {
+      process.stdout.write(`Excluded ${printable(path)} (${[reason, group].filter(Boolean).join(', ')})\n`);
+    }
+    if (result.selection.truncated) process.stdout.write('Exclusion list truncated. See JSON counts.\n');
+    for (const limit of result.selection.limitations) process.stdout.write(`${limit}\n`);
+  }
   if (result.histories.length) process.stdout.write('Release dates and tags are unverified. Check them against the publication record.\n');
   for (const { file, current, unrecognized } of result.histories) {
     if (unrecognized.length) process.stdout.write(`\n${printable(file)}  Unrecognized release headings at lines ${unrecognized.join(', ')}\n`);

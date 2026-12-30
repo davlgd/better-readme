@@ -59,7 +59,7 @@ const eachDocument = (project) => project.documents.filter((file) => !file.alias
 function* eachSource(project) {
   const seen = new Set();
   for (const file of eachDocument(project)) {
-    const key = JSON.stringify([file.target ?? file.path, isNested(file)]);
+    const key = JSON.stringify([file.target ?? file.path, isNested(file), file.group?.name]);
     if (seen.has(key)) continue;
     seen.add(key);
     yield file;
@@ -148,7 +148,10 @@ function* commandLines(project, file) {
       if (target === '.') continue;
       // A nested package may share the project's name. After leaving
       // the root, require both a known source and its clone destination.
-      if (target && target === cloned?.destination) moved = moved && !project.names.has(cloned.name);
+      // A new clone leads to the repository root, not to this component.
+      // Even an unknown sibling name can be a move outside the scope.
+      if (project.scope) moved = true;
+      else if (target && target === cloned?.destination) moved = moved && !project.names.has(cloned.name);
       else if (moved || !target || project.isDirectory(arg)) moved = true;
       else if (!project.names.has(target) && (/^[.~/$-]/.test(arg) || target.includes('/') || offset > 0)) moved = true;
       cloned = null;
@@ -277,24 +280,27 @@ export default [
     summary: 'Every task the documentation runs, such as `npm run lint` or `make test`, is declared in the manifest of its runner',
     check({ project, report, taskChecks }) {
       for (const file of eachSource(project)) {
+        const context = project.context(file);
+        const scope = file.group?.scope ?? (isNested(file) ? null : '.');
         const reported = new Set();
-        for (const { line, words, before, moved } of commandLines(project, file)) {
+        for (const { line, words, before, moved } of commandLines(context, file)) {
           const task = taskInvocation(words);
           if (!task) continue;
           const { runner, name, size } = task;
           if (before !== undefined && WORD_RUNNERS.has(runner) && !INTRODUCES_COMMAND.test(before)) continue;
-          const record = (status, reason) => taskChecks.push({ file: file.path, line, runner, status, reason });
-          const declared = project.commands[runner];
+          const record = (status, reason) => taskChecks.push({ file: file.path, line, runner, scope, status, reason });
+          const declared = context.commands[runner];
           let skip;
           if (file.historical) skip = 'historical';
-          else if (isNested(file)) skip = 'nested-instructions';
+          else if (!scope) skip = 'nested-instructions';
+          else if (file.group?.version && file.group.version !== context.pkg?.version) skip = 'version-unverified';
           else if (moved) skip = 'changed-directory';
           else if (ELSEWHERE.test(' ' + words.join(' '))) skip = 'selection-or-optional';
           else if (!/^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*$/.test(name) || (runner === 'just' && !/^[A-Za-z_]/.test(name))) skip = 'unsupported-argument';
-          else if (project.lenientRunners.has(runner)) skip = 'incomplete-manifest';
+          else if (context.lenientRunners.has(runner)) skip = 'incomplete-manifest';
           else if (!declared) skip = 'no-manifest';
-          else if (!declared.has(name) && ['bun', 'deno'].includes(words[0]) && (/\.[cm]?[jt]sx?$/.test(name) || project.exists(name) === null || (project.exists(name) && !project.isDirectory(name)))) skip = 'possible-file';
-          else if (!declared.has(name) && runner === 'make' && project.exists(name) !== false) skip = 'possible-file';
+          else if (!declared.has(name) && ['bun', 'deno'].includes(words[0]) && (/\.[cm]?[jt]sx?$/.test(name) || context.exists(name) === null || (context.exists(name) && !context.isDirectory(name)))) skip = 'possible-file';
+          else if (!declared.has(name) && runner === 'make' && context.exists(name) !== false) skip = 'possible-file';
           if (skip) {
             record('skipped', skip);
             continue;
@@ -309,7 +315,7 @@ export default [
           report({
             file: file.path,
             line,
-            message: `\`${words.slice(0, size).join(' ')}\` runs "${name}", which ${MANIFESTS[runner]} doesn't declare`,
+            message: `\`${words.slice(0, size).join(' ')}\` runs "${name}", which ${MANIFESTS[runner]}${scope === '.' ? '' : ' in ' + scope} doesn't declare`,
           });
         }
       }
@@ -321,7 +327,9 @@ export default [
     summary: 'A path written as inline code, whose first folder exists in the repository, exists too, unless the text says to create it or Git ignores it',
     check({ project, report }) {
       for (const file of eachSource(project)) {
-        if (file.historical || isNested(file)) continue;
+        if (file.historical || (isNested(file) && !file.group?.scope)) continue;
+        const context = project.context(file);
+        if (file.group?.version && file.group.version !== context.pkg?.version) continue;
         const reported = new Set();
         file.doc.lines.forEach((line, index) => {
           if (file.doc.kinds[index] !== 'prose' || NOT_YET_THERE.test(line)) return;
@@ -329,11 +337,11 @@ export default [
             if (!looksLikePath(span.text)) continue;
             const path = span.text.replace(/^\.\//, '');
             const first = path.split('/')[0];
-            if (!project.isDirectory(first) || project.exists(path) !== false || reported.has(path)) continue;
+            if (!context.isDirectory(first) || context.exists(path) !== false || reported.has(path)) continue;
             // A path relative to the folder of the file isn't a root path.
-            if (project.exists(`${file.path}/../${path}`) !== false) continue;
+            if (!file.group?.scope && project.exists(`${file.path}/../${path}`) !== false) continue;
             // A path Git ignores holds generated or local files, which exist only after a build or a run.
-            if (project.isIgnored(path.replace(/\/$/, ''))) continue;
+            if (context.isIgnored(path.replace(/\/$/, ''))) continue;
             reported.add(path);
             report({ file: file.path, line: index + 1, message: `\`${span.text}\` doesn't exist, although \`${first}/\` does: fix the path, or remove it` });
           }
@@ -350,19 +358,28 @@ export default [
       for (const file of eachSource(project)) {
         // A submission is expected to copy fixed text from its template.
         if (file.role === 'draft') continue;
-        for (const { line, key } of normalizedParagraphs(file)) {
-          const first = seen.get(key);
-          // Instruction files of two subfolders belong to two projects: only files that are read together are compared.
-          if (first && isNested(file) && isNested(first) && dirname(first.file) !== dirname(file.path)) continue;
-          if (first && (first.target ?? first.file) === (file.target ?? file.path)) continue;
-          if (first && first.file !== file.path) {
+        const scope = file.group?.scope ?? '.';
+        for (const { line, key: paragraph } of normalizedParagraphs(file)) {
+          const key = JSON.stringify([scope, paragraph]);
+          const copies = seen.get(key) ?? [];
+          const first = copies.find((other) => {
+            if ((other.target ?? other.file) === (file.target ?? file.path)) return false;
+            if (isNested(file) && isNested(other) && dirname(other.file) !== dirname(file.path)
+                && (!other.group?.scope || !file.group?.scope)) return false;
+            return ['version', 'language', 'platform'].every((label) =>
+              !file.group?.[label] || !other.group?.[label] || file.group[label] === other.group[label]);
+          });
+          // A later unlabelled copy may be comparable to several different editions.
+          if (copies.at(-1)?.file !== file.path) {
+            copies.push({ file: file.path, line, role: file.role, path: file.path, target: file.target, rootRule: file.rootRule, group: file.group });
+            seen.set(key, copies);
+          }
+          if (first) {
             report({
               file: file.path,
               line,
               message: `This paragraph copies ${first.file}:${first.line}: keep it in one file and link to it, so the two never diverge`,
             });
-          } else if (!first) {
-            seen.set(key, { file: file.path, line, role: file.role, path: file.path, target: file.target, rootRule: file.rootRule });
           }
         }
       }

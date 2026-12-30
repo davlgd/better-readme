@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { ConfigError, validateDocuments } from './documents.mjs';
 import { EDITION } from './edition.mjs';
+import { validateGroups } from './selection.mjs';
 import { loadProject } from './project.mjs';
 import content from './rules/content.mjs';
 import readme from './rules/readme.mjs';
@@ -52,7 +53,7 @@ export function loadConfig(root, explicitPath) {
     if (explicitPath === undefined && error.code === 'ENOENT') return validateConfig({});
     throw new ConfigError(`Cannot read configuration: ${path}`);
   }
-  if (!entry.isFile()) throw new ConfigError(`Expected a regular configuration file: ${path}`);
+  if (!entry.isFile() || entry.size > 1024 * 1024) throw new ConfigError(`Expected a regular configuration file of at most 1 MiB: ${path}`);
   let text;
   try {
     text = readFileSync(path, 'utf8');
@@ -74,9 +75,9 @@ export function validateConfig(config, path = 'the configuration') {
   if (!isObject(config)) throw new ConfigError(`${path} must hold a JSON object`);
   for (const key of Object.keys(config)) {
     if (key === '$schema') continue; // editors add it
-    if (!['rules', 'options', 'include', 'documents'].includes(key)) throw new ConfigError(`Unknown key "${key}" in ${path}: use rules, options, include or documents`);
+    if (!['rules', 'options', 'include', 'documents', 'groups'].includes(key)) throw new ConfigError(`Unknown key "${key}" in ${path}: use rules, options, include, documents or groups`);
   }
-  const { rules = {}, options = {}, include = [], documents = [] } = config;
+  const { rules = {}, options = {}, include = [], documents = [], groups = [] } = config;
   if (!isObject(rules)) throw new ConfigError(`"rules" must be an object in ${path}`);
   if (!isObject(options)) throw new ConfigError(`"options" must be an object in ${path}`);
   if (!Array.isArray(include) || include.some((entry) => typeof entry !== 'string')) {
@@ -97,17 +98,17 @@ export function validateConfig(config, path = 'the configuration') {
       throw new ConfigError(`Option "${key}" must be a positive integer in ${path}`);
     }
   }
-  return { rules, options, include, documents: validateDocuments(documents, path) };
+  return { rules, options, include, documents: validateDocuments(documents, path), groups: validateGroups(groups, path) };
 }
 
 /**
  * Checks a repository and returns its findings, sorted by file and line.
  * @param {string} root
- * @param {{rules?: Record<string, string>, options?: object, include?: string[], documents?: object[]}} [config]
+ * @param {{rules?: Record<string, string>, options?: object, include?: string[], documents?: object[], groups?: object[]}} [config]
  */
 export function check(root, config = {}) {
-  const { rules, options: custom, include, documents } = validateConfig(config);
-  const project = loadProject(root, { include, documents });
+  const { rules, options: custom, include, documents, groups } = validateConfig(config);
+  const project = loadProject(root, { include, documents, groups });
   if (project.missingIncludes.length > 0) {
     throw new ConfigError(`"include" names a path that isn't a file or a folder of the repository, or that is a symbolic link: ${project.missingIncludes.join(', ')}`);
   }
@@ -164,9 +165,15 @@ export function check(root, config = {}) {
     formatVersion: 1,
     review: { edition: EDITION, scope: 'readme', file: project.readme?.path ?? null, status: 'unassessed' },
     root: project.root,
-    unavailable: project.unavailable,
     files: project.documents.map((document) => document.path),
-    documents: project.documents.map(({ path, role }) => ({ path, kind: role })),
+    documents: project.documents.map(({ path, role, group, alias, target }) => ({
+      path, kind: role,
+      ...(group && { group: group.name, scope: group.scope, language: group.language, version: group.version, platform: group.platform }),
+      ...(alias && { aliasOf: target }),
+    })),
+    // Version lookups in the selection can add inaccessible manifests.
+    selection: project.selection(),
+    unavailable: project.unavailable,
     histories: project.histories,
     taskChecks,
     findings,

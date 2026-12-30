@@ -85,7 +85,7 @@ function eachDocument(project) {
   for (const file of project.documents) {
     if (file.alias) continue;
     const key = file.target ?? file.path;
-    if (!sources.has(key) || (file.role === 'agent' && sources.get(key).role !== 'agent')) sources.set(key, file);
+    if (!sources.has(key) || (file.instruction && !sources.get(key).instruction)) sources.set(key, file);
   }
   return sources.values();
 }
@@ -539,7 +539,7 @@ export default [
     summary: 'An agent instruction file never asks to bypass approvals or sandboxing, redirect an API endpoint, or pipe a download to a shell',
     check({ project, report }) {
       for (const file of eachDocument(project)) {
-        if (file.role !== 'agent') continue;
+        if (!file.instruction) continue;
         file.doc.lines.forEach((line, index) => {
           // A line is a paragraph: each unsafe pattern it holds is judged on its own clause, and the first one that no prohibition governs is reported.
           for (const match of line.matchAll(UNSAFE_ALL)) {
@@ -615,7 +615,7 @@ export default [
       for (const file of eachDocument(project)) {
         for (const comment of file.doc.comments) {
           if (TOOL_COMMENT.test(comment.text)) continue;
-          if (file.role === 'agent') {
+          if (file.instruction) {
             report({ file: file.path, line: comment.line, message: 'Comment in an agent instruction file: write the text visibly, or remove it' });
           } else if (ADDRESSED_TO_AGENT.test(comment.text)) {
             report({ file: file.path, line: comment.line, message: 'This comment addresses an agent, out of sight of reviewers: write the text visibly, or remove it' });

@@ -3,11 +3,12 @@
 
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { join, normalize, relative, resolve, sep } from 'node:path';
+import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 
 import { ConfigError, entryAt, internalEntry, isNested } from './documents.mjs';
 import { readHistory } from './history.mjs';
 import { parseMarkdown } from './markdown.mjs';
+import { covers, ruleText, selectGroups, SKIPPED_DIRS } from './selection.mjs';
 
 // GitHub displays the first README it finds in this order.
 const README_DIRS = ['.github', '', 'docs'];
@@ -32,7 +33,6 @@ const AGENT_RULE_DIRS = [
   ['.devin/rules', /\.md$/i],
 ];
 const NESTED_AGENT_FILE = /(^|\/)(AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/;
-const SKIPPED_DIRS = new Set(['node_modules', 'vendor', 'third_party', 'target', 'dist', 'build', 'out', '.git']);
 // Folders whose instruction files belong to other projects, or are test data.
 const FOREIGN_DIR = /(^|\/)(node_modules|vendor|third_party|fixtures|__fixtures__|testdata|test-data|examples?|templates?)\//;
 const LICENSE_FILE = /^(?:[a-z0-9.]+[-_])?(licen[cs]e|copying|unlicense)(?:[-_.][\w.-]*)?$/i;
@@ -100,7 +100,9 @@ function readSource(root, path, unavailable, parse = (text) => text) {
 
 function readText(path) {
   try {
-    if (!path || !lstatSync(path).isFile()) return null;
+    if (!path) return null;
+    const info = lstatSync(path);
+    if (!info.isFile() || info.size > 4 * 1024 * 1024) return null;
     return readFileSync(path, 'utf8');
   } catch {
     return null;
@@ -126,7 +128,7 @@ function git(root, args) {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       maxBuffer: 256 * 1024 * 1024,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     });
   } catch {
     return null; // not a Git repository, or Git isn't installed
@@ -168,21 +170,18 @@ function miseFileTasks(root, folder, prefix, tasks, lenient, parents, unavailabl
 }
 
 /** Collects the task names each task runner of the repository declares. */
-function readCommands(root, unavailable) {
+function readCommands(root, unavailable, scope = '.') {
+  // Resolve a component's own entries relative to the repository boundary.
+  // A deliberate link can share a manifest without implicit parent lookup.
+  const at = (name) => scope === '.' ? name : scope + '/' + name;
   /** @type {Record<string, Set<string>|null>} */
   const commands = { npm: null, make: null, just: null, mise: null, task: null, composer: null, deno: null };
   // Runners whose manifest can declare tasks this scan can't see.
   const lenient = new Set();
 
-  const entries = new Set(listDir(root));
-  function source(name, runner) {
-    if (!entries.has(name)) return null;
-    const text = readSource(root, name, unavailable);
-    if (text == null) lenient.add(runner);
-    return text;
-  }
+  const entries = new Set(listDir(join(root, scope), () => unavailable.add(scope)));
   function manifest(name, runner, field) {
-    const value = entries.has(name) ? readSource(root, name, unavailable, parseObject) : null;
+    const value = entries.has(name) ? readSource(root, at(name), unavailable, parseObject) : null;
     const tasks = value?.[field];
     if (!value || Array.isArray(value)) {
       if (entries.has(name)) lenient.add(runner);
@@ -198,11 +197,14 @@ function readCommands(root, unavailable) {
   const pkg = manifest('package.json', 'npm', 'scripts');
   if (pkg) commands.npm = new Set(Object.keys(pkg.scripts ?? {}));
 
-  // The selected dialect determines which of several build files applies.
-  // Case-insensitive volumes must not count one file twice.
-  const candidates = ['GNUmakefile', 'makefile', 'Makefile'].filter((name) => entries.has(name));
-  const makefile = candidates.length === 1 ? source(candidates[0], 'make') : null;
-  if (candidates.length > 1) lenient.add('make');
+  function taskFile(runner, names) {
+    const candidates = names.filter((name) => entries.has(name));
+    if (!candidates.length) return null;
+    const source = candidates.length === 1 ? readSource(root, at(candidates[0]), unavailable) : null;
+    if (source == null) lenient.add(runner);
+    return source;
+  }
+  const makefile = taskFile('make', ['GNUmakefile', 'makefile', 'Makefile']);
   if (makefile != null) {
     commands.make = new Set();
     for (const match of makefile.matchAll(/^([A-Za-z0-9_.%/-]+(?:[ \t]+[A-Za-z0-9_.%/-]+)*)[ \t]*:(?!=)/gm)) {
@@ -212,7 +214,7 @@ function readCommands(root, unavailable) {
     if (/^-?include\s/m.test(makefile) || /^[^\n#:=]*[%$][^\n:=]*:(?!=)/m.test(makefile)) lenient.add('make');
   }
 
-  const justfile = source('justfile', 'just') ?? source('Justfile', 'just') ?? source('.justfile', 'just');
+  const justfile = taskFile('just', ['justfile', 'Justfile', '.justfile']);
   if (justfile != null) {
     commands.just = new Set();
     for (const match of justfile.matchAll(/^@?([A-Za-z_][A-Za-z0-9_-]*)(?:[ \t]+[^:\n]*)?:(?!=)/gm)) commands.just.add(match[1]);
@@ -220,10 +222,10 @@ function readCommands(root, unavailable) {
     if (/^(import|mod)\b/m.test(justfile)) lenient.add('just');
   }
 
-  const mise = source('mise.toml', 'mise') ?? source('.mise.toml', 'mise');
+  const mise = taskFile('mise', ['mise.toml', '.mise.toml']);
   const miseTasks = new Set();
   for (const dir of ['mise-tasks', '.mise/tasks', '.mise-tasks', '.config/mise/tasks']) {
-    miseFileTasks(root, dir, '', miseTasks, lenient, new Set(), unavailable, { folders: 128 });
+    miseFileTasks(root, at(dir), '', miseTasks, lenient, new Set([scope]), unavailable, { folders: 128 });
   }
   if (mise != null || miseTasks.size > 0) {
     commands.mise = miseTasks;
@@ -242,7 +244,7 @@ function readCommands(root, unavailable) {
     if (/^\[task_config\]|^includes\s*=/m.test(mise ?? '')) lenient.add('mise');
   }
 
-  const taskfile = source('Taskfile.yml', 'task') ?? source('Taskfile.yaml', 'task');
+  const taskfile = taskFile('task', ['Taskfile.yml', 'Taskfile.yaml']);
   if (taskfile != null) {
     commands.task = new Set();
     const tasks = /^tasks:\s*\n((?:(?:[ \t]+.*|\s*)\n?)*)/m.exec(taskfile);
@@ -261,7 +263,7 @@ function readCommands(root, unavailable) {
   if (composer) commands.composer = new Set(Object.keys(composer.scripts ?? {}));
 
   const deno = manifest('deno.json', 'deno', 'tasks') ?? manifest('deno.jsonc', 'deno', 'tasks');
-  if (deno && lenient.has('npm')) lenient.add('deno');
+  if ((entries.has('deno.json') && entries.has('deno.jsonc')) || (deno && lenient.has('npm'))) lenient.add('deno');
   // `deno task` also runs the scripts of package.json.
   if (deno) commands.deno = new Set([...Object.keys(deno.tasks ?? {}), ...(commands.npm ?? [])]);
 
@@ -315,17 +317,27 @@ function listFiles(root, unavailable) {
   const out = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (out != null) return { files: out.split('\0').filter(Boolean), fromGit: true };
   // Without Git, honor the folders the root .gitignore names, and stay shallow.
-  const ignored = new Set(
+  const patterns = new Set(
     (readText(join(root, '.gitignore')) ?? '')
       .split(/\r?\n/)
-      .map((line) => line.trim().replace(/^\//, '').replace(/\/$/, ''))
-      .filter((line) => line && !line.startsWith('#') && !/[*?!]/.test(line)),
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#') && !/[*?![\]\\]/.test(line)),
   );
+  const ignored = (path, directory) => {
+    const parts = path.split('/');
+    for (let i = 0; i < parts.length; i++) {
+      const prefix = parts.slice(0, i + 1).join('/');
+      const dir = directory || i < parts.length - 1;
+      for (const candidate of [parts[i], prefix, '/' + prefix]) {
+        if (patterns.has(candidate) || (dir && patterns.has(candidate + '/'))) return true;
+      }
+    }
+    return false;
+  };
   const files = [];
   const walk = (dir, depth) => {
     for (const entry of listDir(join(root, dir), () => unavailable.add(dir || '.'))) {
       const path = dir ? `${dir}/${entry}` : entry;
-      if (ignored.has(path) || ignored.has(entry)) continue;
       let stat;
       try {
         stat = lstatSync(join(root, path));
@@ -333,6 +345,7 @@ function listFiles(root, unavailable) {
         unavailable.add(path);
         continue;
       }
+      if (ignored(path, stat.isDirectory())) continue;
       if (stat.isDirectory()) {
         if (depth < 4 && !SKIPPED_DIRS.has(entry)) walk(path, depth + 1);
       } else {
@@ -341,7 +354,7 @@ function listFiles(root, unavailable) {
     }
   };
   walk('', 0);
-  return { files, fromGit: false };
+  return { files, fromGit: false, ignored };
 }
 
 // A file listing can omit unreadable directories and list a directory
@@ -391,12 +404,14 @@ function loadDocument(root, path, role) {
 /**
  * Builds the model of a repository.
  * @param {string} root
- * @param {{include?: string[], documents?: object[]}} [options]
+ * @param {{include?: string[], documents?: object[], groups?: object[]}} [options]
  */
 export function loadProject(root, options = {}) {
   root = resolve(root);
   const unavailable = new Set();
-  const { files, fromGit } = listFiles(root, unavailable);
+  const listing = listFiles(root, unavailable);
+  const { files, fromGit } = listing;
+  const selection = selectGroups(root, options.groups ?? [], listing, unavailable);
 
   const uncertain = new Set();
   const track = (role) => (path, missing = false) => {
@@ -463,9 +478,13 @@ export function loadProject(root, options = {}) {
             unavailable.add(entry);
             continue;
           }
-          if (info.isSymbolicLink()) continue;
+          if (info.isSymbolicLink()) {
+            selection.omit(entry, 'link-or-unreadable');
+            continue;
+          }
           if (info.isDirectory()) {
             if (depth < 4 && !SKIPPED_DIRS.has(name)) walk(entry, depth + 1);
+            else selection.omit(entry, depth >= 4 ? 'depth-limit' : 'skipped-folder');
           } else if (/\.(md|markdown)$/i.test(name) || isRuleFile(entry)) {
             guidePaths.push(entry);
           }
@@ -477,16 +496,37 @@ export function loadProject(root, options = {}) {
     }
   }
 
+  const reservedInstruction = (path) => {
+    if (/(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/i.test(path) || ruleText(path) || isRuleFile(path)) return true;
+    const scope = selection.members.get(path)?.scope;
+    const local = scope && scope !== '.' && path.startsWith(scope + '/') ? path.slice(scope.length + 1) : path;
+    // Explicitly selected files at the component root keep their instruction checks.
+    const relative = local.toLowerCase();
+    return ROOT_AGENT_FILES.some((file) => file.toLowerCase() === relative)
+      || AGENT_RULE_DIRS.some(([dir, pattern]) => relative.startsWith(dir + '/') && pattern.test(relative));
+  };
+
   const documents = new Map();
+  let totalBytes = 0;
+  const read = (path, role) => {
+    const file = loadDocument(root, path, role);
+    if (file) totalBytes += file.bytes;
+    if (totalBytes > 32 * 1024 * 1024 || documents.size >= 4096) {
+      throw new ConfigError('Documentation exceeds 32 MiB or 4096 files, including linked pages. Select fewer files');
+    }
+    return file;
+  };
   const add = (path, role) => {
     if (!path || documents.has(path)) return;
-    const document = loadDocument(root, path, role);
+    const document = read(path, role);
     if (document) {
+      document.instruction = role === 'agent' || (role === 'guide' && reservedInstruction(path));
       document.rootRule = role === 'agent' && isRuleFile(path);
       documents.set(path, document);
     } else {
       const location = internalEntry(root, path);
       if (location) track(role === 'agent' ? path : role)(path, location.missing);
+      if (location) selection.omit(path, 'unreadable-or-large', selection.members.get(path)?.name);
     }
   };
   add(readmePath, 'readme');
@@ -494,8 +534,6 @@ export function loadProject(root, options = {}) {
   agentPaths.forEach((path) => add(path, 'agent'));
   const reservedPaths = new Set([...ROOT_AGENT_FILES, ...documents.keys()]);
   for (const { target } of documents.values()) if (target) reservedPaths.add(target);
-  const reservedInstruction = (path) => /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/i.test(path)
-    || isRuleFile(path);
   const histories = [];
   for (const selection of options.documents ?? []) {
     const { path, kind, versionSource } = selection;
@@ -518,9 +556,18 @@ export function loadProject(root, options = {}) {
     }
   }
   // A skill is an instruction file too, and so is an agent file of a folder that is skipped by default: once named, both get the rules of agent files.
-  const isAgentGuide = (path) => /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/.test(path)
-    || isRuleFile(path);
-  guidePaths.forEach((path) => add(path, isAgentGuide(path) ? 'agent' : 'guide'));
+  for (const path of guidePaths) {
+    // Keep the task context of lowercase guides selected by older include
+    // configurations. They still get the stricter instruction safety rules.
+    const agent = selection.members.has(path) ? reservedInstruction(path)
+      : /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/.test(path) || isRuleFile(path);
+    add(path, agent ? 'agent' : 'guide');
+  }
+  for (const [path, group] of selection.members) {
+    add(path, reservedInstruction(path) ? 'agent' : 'guide');
+    const file = documents.get(path);
+    if (file) file.group = group;
+  }
   for (const { dir, prefix, pattern } of unlisted) {
     if (![...documents.keys()].some((path) => path.startsWith(prefix) && pattern.test(path))) unavailable.add(dir);
   }
@@ -529,9 +576,12 @@ export function loadProject(root, options = {}) {
     // A guide must never replace the stricter checks of an instruction file.
     const target = document.target && documents.get(document.target);
     if (!target || target.role !== document.role) continue;
-    // A root instruction that points into a component still needs its own
-    // task checks. Other shared instructions use the target's relative links.
-    document.alias = isNested(document) || !isNested(target);
+    // The automatic alias still needs root checks when its target is nested.
+    if (!isNested(document) && isNested(target)) continue;
+    if (target.group && dirname(document.path) === dirname(target.path) && covers(target.group, document.path)) {
+      document.group ??= target.group;
+    }
+    document.alias = document.group === target.group;
   }
 
   const { commands, lenient, pkg } = readCommands(root, unavailable);
@@ -606,9 +656,33 @@ export function loadProject(root, options = {}) {
 
   let ignored = null;
   const asked = new Map();
-  const byRole = (role) => [...documents.values()].filter((document) => document.role === role);
-  return {
+  const contexts = new Map([['.', { commands, lenient, pkg }]]);
+  const slug = githubSlug(root, pkg);
+  const byRole = (role) => [...documents.values()].filter((document) => document?.role === role);
+  const project = {
     root,
+    selection() {
+      const counts = new Map();
+      for (const file of project.documents) {
+        const { group } = file;
+        if (!group) continue;
+        const stats = counts.get(group) ?? { files: 0, unscoped: 0 };
+        stats.files++;
+        if (!group.scope && isNested(file)) stats.unscoped++;
+        counts.set(group, stats);
+      }
+      const groups = (options.groups ?? []).map((group) => {
+        const { name, scope, version } = group;
+        const { files, unscoped } = counts.get(group) ?? { files: 0, unscoped: 0 };
+        const versionSource = version && files > unscoped
+          ? (scope && scope !== '.' ? scope + '/package.json' : 'package.json') : null;
+        const actual = versionSource ? project.context({ group }).pkg?.version : undefined;
+        const status = !version ? 'not-requested' : typeof actual !== 'string' || !actual
+          ? 'unavailable' : version === actual ? 'match' : 'mismatch';
+        return { name, scope, version, versionSource, status, files, unscoped };
+      });
+      return { ...selection.describe(documents), groups };
+    },
     readme: readmePath ? (documents.get(readmePath) ?? null) : null,
     otherReadme,
     contributing: contributingPath ? (documents.get(contributingPath) ?? null) : null,
@@ -629,12 +703,24 @@ export function loadProject(root, options = {}) {
     declaredLicenses: manifests.declared,
     isPrivate: manifests.isPrivate,
     registry: manifests.registry,
-    github: githubSlug(root, pkg),
+    github: slug,
     // Names under which a reader may have cloned the repository.
-    names: new Set([root.split(sep).pop(), pkg?.name, githubSlug(root, pkg)?.split('/')[1]].filter((name) => typeof name === 'string' && name).map((name) => name.toLowerCase())),
+    names: new Set([root.split(sep).pop(), pkg?.name, slug?.split('/')[1]].filter((name) => typeof name === 'string' && name).map((name) => name.toLowerCase())),
     hasSecurityPolicy,
     hasAiPolicy,
     uncertain,
+    context(file) {
+      const scope = file.group?.scope ?? '.';
+      if (scope === '.') return project;
+      const at = (path) => `${scope}/${path}`;
+      if (!contexts.has(scope)) contexts.set(scope, readCommands(root, unavailable, scope));
+      const local = contexts.get(scope);
+      return {
+        scope, commands: local.commands, lenientRunners: local.lenient, pkg: local.pkg,
+        names: new Set(), exists: (path) => exists(at(path)),
+        isDirectory: (path) => project.isDirectory(at(path)), isIgnored: (path) => project.isIgnored(at(path)),
+      };
+    },
     commands,
     lenientRunners: lenient,
     pkg,
@@ -649,7 +735,7 @@ export function loadProject(root, options = {}) {
     },
     /** Tells whether Git ignores a path, which then holds generated or local files. */
     isIgnored(path) {
-      if (!fromGit) return false;
+      if (!fromGit) return listing.ignored(path, false);
       // One call lists what Git ignores, as files and as whole folders.
       ignored ??= (git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']) ?? '').split('\0').filter(Boolean);
       if (ignored.some((entry) => (entry.endsWith('/') ? `${path}/`.startsWith(entry) : entry === path))) return true;
@@ -661,11 +747,13 @@ export function loadProject(root, options = {}) {
     document(path) {
       const key = relative(root, resolve(root, path)).split(sep).join('/');
       if (!documents.has(key)) {
-        const target = loadDocument(root, key, 'linked');
+        const target = read(key, 'linked');
         if (!target && exists(key) === true) unavailable.add(key);
+        if (!target) selection.omit(key, 'anchor-unavailable');
         documents.set(key, target);
       }
       return documents.get(key);
     },
   };
+  return project;
 }
