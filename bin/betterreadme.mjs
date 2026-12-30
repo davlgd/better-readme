@@ -18,7 +18,7 @@ Options:
   --format <human|json>   Output format (default: human). JSON goes to stdout only
   --fail-on <level>       Lowest level that fails the run: error, warning, or info (default: error)
   --config <file>         Configuration file (default: .betterreadme.json in the directory)
-  --explain               Show selected documents, exclusions and limitations
+  --explain               Show selection, limitations, inventories and command checks
   --draft <file>          Add a Markdown submission relative to the checked directory (repeatable)
   --list-rules            Print every checked rule with its default level, then exit;
                           with --format json, include reviews, options and the checklist
@@ -50,22 +50,12 @@ function fail(message, usage = false) {
 
 function main() {
 
+// Read only the definition bundled with this checker, never the subject's CLI.
+const definition = JSON.parse(readFileSync(new URL('../interfaces/betterreadme.json', import.meta.url), 'utf8'));
 let args;
 try {
-  args = parseArgs({
-    allowPositionals: true,
-    options: {
-      format: { type: 'string', default: 'human' },
-      'fail-on': { type: 'string', default: 'error' },
-      config: { type: 'string' },
-      explain: { type: 'boolean', default: false },
-      draft: { type: 'string', multiple: true, default: [] },
-      'list-rules': { type: 'boolean', default: false },
-      edition: { type: 'string', default: EDITION },
-      version: { type: 'boolean', default: false },
-      help: { type: 'boolean', short: 'h', default: false },
-    },
-  });
+  args = parseArgs(definition);
+  args.values.edition ??= EDITION;
 } catch (error) {
   fail(error.message.replace(/\s*\n\s*/g, ' '), true);
 }
@@ -147,7 +137,16 @@ if (values.format === 'json') {
       if (version && status !== 'match') process.stdout.write(`Group ${name} requested version ${version}: ${status}\n`);
     }
   }
+  for (const { command, path, version, status, group } of result.interfaces) {
+    if (values.explain || status !== 'available') {
+      process.stdout.write(`\nInterface ${printable(command)} (${printable(version)}, ${printable(path)}, ${group ? `group=${printable(group)}` : 'ungrouped'}): ${status}\n`);
+    }
+  }
   if (values.explain) {
+    for (const row of result.interfaceChecks) {
+      const position = row.invocation ? ` (command ${row.invocation})` : '';
+      process.stdout.write(`${printable(row.file)}:${row.line}  ${printable(row.command)}${position}  ${row.status} (${row.reason})\n`);
+    }
     for (const { name, files, version, versionSource, unscoped, status } of result.selection.groups) {
       const evidence = version ? `, requested version ${version}: ${status}` : '';
       const source = versionSource ? ` from ${printable(versionSource)}` : '';

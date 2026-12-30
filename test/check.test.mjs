@@ -95,7 +95,13 @@ test('a repository that follows the rules has no finding', () => {
 });
 
 // Each case changes the clean repository so that one rule, and no other, reports it.
+const INTERFACE = {
+  '.betterreadme.json': '{"interfaces":[{"command":"tidepool sync","format":"parseArgs","path":"sync.json","version":"2","complete":true}]}',
+  'sync.json': '{"options":{"file":{"type":"string","short":"f"}}}',
+};
+
 const CASES = [
+  ['consistency/command-options', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'tidepool sync --file') }],
   ['history/unique-release', { 'changes.md': '## [r4] - 2026-03-14\n\n## [r4] - 2026-03-10\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],
   ['history/current-version', { 'changes.md': '## 4.2\n', 'package.json': JSON.stringify({ ...PACKAGE, version: '4.3' }), '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history","versionSource":"package.json"}]}' }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'for i in 1 2; do npm run missing; done') }],
@@ -259,6 +265,8 @@ for (const [rule, files] of CASES) {
 
 // Each case is correct documentation that a rule used to report, or could report by mistake.
 const ACCEPTED = [
+  ['an option named in prose', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING + '\nUse `tidepool sync --file` to choose the document.\n' }],
+  ['a documented short option with its value', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'tidepool sync -f ./file') }],
   ['a task of a locally scoped guide', { 'client/help.md': 'Run `npm run dev`.\n', 'client/package.json': '{"scripts":{"dev":"run"}}', '.betterreadme.json': '{"groups":[{"name":"client","paths":["client/help.md"],"scope":"client"}]}' }],
   ['an old script and repeated categories in a history', { 'changes.md': '## Unreleased\n\n### Fixed\n\n## [r4]\n\n### Fixed\n\nReplaced `npm run old` and `src/gone.mjs`.\n\n## [r3]\n\n### Fixed\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],
   ['an archived task and path', { 'past.md': 'Run `npm run old`. Read `src/gone.mjs`.\n', '.betterreadme.json': '{"documents":[{"path":"past.md","kind":"archive"}]}' }],

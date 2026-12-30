@@ -178,6 +178,7 @@ It compares paths with their letter case, as GitHub and Linux do, even on a syst
 
 | Rule | Level | Requirement |
 | --- | --- | --- |
+| `consistency/command-options` | error | Documented options match the applicable local command inventory, with a value where required and a warning for deprecated options |
 | `consistency/commands-exist` | error | Every task the documentation runs, such as `npm run lint` or `make test`, is declared in the manifest of its runner |
 | `consistency/paths-exist` | info | A path written as inline code, whose first folder exists in the repository, exists too, unless the text says to create it or Git ignores it |
 | `consistency/license-matches` | error | The license that a manifest declares, and the one the README names, is a license of the license files |
@@ -201,7 +202,9 @@ Declared and missing tasks cite `manifest`. For a skipped task, look up its reas
 | `historical` | An older example can refer to a past manifest. |
 | `version-unverified` | The package in scope cannot confirm the group version. |
 
-**Historical examples.** A `history` or `archive` skips current task and inline path checks because its instructions can refer to an earlier revision. Other document rules still apply, including links, security, structure, code blocks, style and duplication.
+**Command options.** An example for one command can use an option that belongs to another. Only a complete, applicable [local inventory](./guide/commands.md) can prove absence. A declared removal or deprecation supplies direct evidence. A value check covers presence only. Read `interfaceChecks` for skipped cases. Confirm behavior in the project's tests.
+
+**Historical examples.** A `history` or `archive` skips current task, command option and inline path checks because its instructions can refer to an earlier revision. Other document rules still apply, including links, security, structure, code blocks, style and duplication.
 
 **Local scope.** A group can name a directory for its task and path evidence. If that directory lacks a manifest, the checker does not use a parent manifest. When the group names a version, the local package must confirm it for these checks. A nested component instruction without an explicit scope still needs manual review. Local links resolve from the document itself.
 

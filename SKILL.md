@@ -14,6 +14,7 @@ This skill makes the entry documents of a repository useful to four readers: use
 - [Contribution guide](./guide/contributions.md) for questions, reports and changes
 - [Release guide](./guide/releases.md) for change histories, release highlights and migrations
 - [Organization guide](./guide/organization.md) for documentation types and component scopes
+- [Command guide](./guide/commands.md) for reviewing examples against local evidence
 - [`templates/`](./templates/) with annotated outlines, a [minimal README](./templates/minimal-readme.md), contribution forms, release templates and documentation outlines
 
 Paths in this file are relative to the folder that holds it. The working directory is the repository to check, not this folder. Before you run the checker, build its absolute path from the path of this file.
@@ -24,6 +25,7 @@ The other files of this folder are for the contributors of Better README, such a
 
 | The user asks to                             | Do                                                                 |
 | -------------------------------------------- | ------------------------------------------------------------------ |
+| Review command examples | [Check command examples](#check-command-examples) |
 | Organize documentation or check scope | [Map the documents](#map-the-documents) |
 | Explain a release or migration | [Write release guidance](#write-release-guidance) |
 | Prepare an issue or pull request | [Prepare a contribution](#prepare-a-contribution) |
@@ -31,6 +33,10 @@ The other files of this folder are for the contributors of Better README, such a
 | Review or audit the documentation            | [Audit](#audit), then report without changing a file               |
 | Fix or improve existing files                | [Audit](#audit), then [fix](#fix)                                  |
 | Write a file the repository doesn't have yet | [Investigate](#investigate), [write](#write), then [audit](#audit) |
+
+## Check command examples
+
+Use the [inventory guide](./guide/commands.md) when a project supplies local command data. Verify the version, features and scope. Report skipped examples and deprecated flags separately. Ask for native test evidence before describing an effect. Never run a project to fill a gap without approval.
 
 ## Investigate
 
@@ -112,6 +118,8 @@ Run the checker on the repository, and read its JSON report. Replace the first p
 ```bash
 node "$HOME/.claude/skills/better-readme/bin/betterreadme.mjs" --format json "$PWD"
 ```
+
+Read `taskChecks` and `interfaceChecks` for skipped examples. Record their location and the missing evidence. A task in a manifest can still fail when run.
 
 Each finding has a `rule`, a `level`, a `file`, a `line`, and a `message`. The exit code tells the result:
 

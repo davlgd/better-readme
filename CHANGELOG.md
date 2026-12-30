@@ -1,5 +1,13 @@
 # Better README changes
 
+## 0.6.0
+
+Check example options against [reviewed command data](./guide/commands.md). Read `interfaceChecks` in JSON for valid, deprecated, invalid and skipped examples. The checker uses its own argument definitions for the examples in this repository.
+
+Upgrade local and CI checkers before adding `interfaces`. Earlier versions reject this key. Remove it before reverting. Refresh command data in a separate trusted build whenever the interface changes.
+
+Try the new checker before applying existing thresholds. Continued prompts can expose previously missed tasks. A shared file now gets one task check per working directory and requested version. A heading with a linked component name can leave a release comparison open.
+
 ## 0.5.0
 
 Use the [documentation map](./guide/organization.md) to choose between a tutorial, procedure, reference and explanation. Check groups of guides or skills against a local component. Run with `--explain` to see selections and exclusions. Existing `include` entries remain supported.

@@ -30,7 +30,7 @@ The definition holds an identifier, a default level, a one-line summary, and a `
 - `content.mjs`: any document
 - `repository.mjs`: the documents and the repository together
 
-A rule receives the model of the repository that [`src/project.mjs`](./src/project.mjs) builds, the options, and a `report` function. The task rule also uses `taskChecks` to record recognized tasks and skipped cases. Read a neighboring rule for the details.
+A rule receives the model of the repository that [`src/project.mjs`](./src/project.mjs) builds, the options, and a `report` function. The task rule records recognized tasks in `taskChecks`. The option rule records recognized invocations in `interfaceChecks`. Both include skipped cases. Read a neighboring rule for the details.
 
 The row repeats the identifier, the level, and the summary of the code, word for word.
 

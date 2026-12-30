@@ -11,18 +11,19 @@ Start with the [writing guide](./guide/readme.md) or the [minimal outline](./tem
 | Make a first contribution | [Our guidelines](./CONTRIBUTING.md) |
 | Write guidelines, issues or pull requests | [Contribution guide](./guide/contributions.md) |
 | Upgrade or explain a release | [Changes](./CHANGELOG.md) and [migration guide](./guide/releases.md) |
+| Check command examples | [Command inventories and their limits](./guide/commands.md) |
 | Organize guides, translations or instructions | [Documentation map and file selection](./guide/organization.md) |
 
 The project provides:
 
-- [`RULES.md`](./RULES.md): 58 rules a script checks, and 37 rules to review by hand
+- [`RULES.md`](./RULES.md): 59 rules a script checks, and 37 rules to review by hand
 - [`bin/betterreadme.mjs`](./bin/betterreadme.mjs): the checker, which reports each finding with a file and a line
 - [`SKILL.md`](./SKILL.md): an [agent skill](https://agentskills.io/) to audit, fix, or write these files
 - [`templates/`](./templates/) with writing outlines, issue and pull request forms, and release templates
 
 ## Status
 
-Better README is at version 0.5.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
+Better README is at version 0.6.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
 
 The checker is read-only. The [test workflow](./.github/workflows/test.yml) runs the suite and checks this repository.
 
@@ -30,6 +31,7 @@ The checker is read-only. The [test workflow](./.github/workflows/test.yml) runs
 
 A handful of checked rules compare the documentation with the repository, which Markdown linters don't do:
 
+- Options match the selected command inventory when a project supplies one
 - A documented task exists in its manifest
 - A path written in the text exists
 - The license named is the license held
@@ -104,7 +106,7 @@ A first run on an existing repository reports what it lacks before what's wrong 
 | --- | --- |
 | `--format json` | Prints a JSON report on the standard output, for scripts and agents |
 | `--fail-on warning` | Sets the lowest level that fails the run: `error`, the default, `warning`, or `info` |
-| `--explain` | Shows selected files, exclusions and limitations in the human report. JSON always includes them. |
+| `--explain` | Shows selected files, exclusions, limitations, inventories and command checks. JSON always includes them. |
 | `--draft change.md` | Adds a local Markdown issue or pull request draft, relative to the checked directory. Repeat for more drafts. |
 | `--config ci.json` | Reads the configuration from this file, relative to the current folder |
 | `--list-rules` | Prints every checked rule with its default level |
@@ -121,7 +123,7 @@ The exit code tells the result:
 
 In a continuous integration job, run the checker with `--fail-on warning` to fail on any warning or error, including existing ones. Read `unavailable` in JSON even after exit code 0. That code gives no assurance about files the checker could not read. For each requested version comparison, check `histories[].current.status` too. Both `source-unavailable` and `unknown-first-release` leave it undecided.
 
-For each group with a requested version, check `selection.groups[].status` too. Both `mismatch` and `unavailable` leave task and inline path checks open. Review empty groups, `selection.skippedPaths` and `selection.unmatchedExclusions` before trusting the coverage.
+For each group with a requested version, check `selection.groups[].status` too. Both `mismatch` and `unavailable` leave task and inline path checks open. Review empty groups, `selection.skippedPaths` and `selection.unmatchedExclusions` before trusting the coverage. Inspect `interfaces[].status` for unavailable command inventories and `interfaceChecks` for skipped examples.
 
 The JSON report identifies the format with `formatVersion` and the checker with `version`. Its `review` field names the edition, scope and selected README. The status stays `unassessed` because the decision belongs to a reviewer. Use `--list-rules --format json` for the checklist.
 
@@ -168,6 +170,7 @@ A `.betterreadme.json` file at the root of the checked repository configures the
 - `options`: the thresholds
 - `include` lists other files to check
 - `groups` selects [documentation by component, language or version](./guide/organization.md#select-a-set-of-documents). It requires version 0.5.0 or later
+- `interfaces` binds [local command data](./guide/commands.md) to examples. It requires version 0.6.0 or later
 - `documents` assigns roles to selected files, including [templates and drafts](./guide/contributions.md#check-a-draft-offline) and [histories and archives](./guide/releases.md#check-a-history). Templates and drafts require version 0.3.0 or later. Histories and archives require 0.4.0 or later
 
 ```json
@@ -190,6 +193,7 @@ The checker rejects a configuration that holds:
 - An `include` path that doesn't exist in the repository, or is a symbolic link
 - A missing, repeated or linked `documents` path, or a file with a reserved role such as the README
 - A missing group path or a document assigned to two groups
+- An invalid `interfaces` binding, a repeated command or alias in the same group, or more than 64 bindings
 
 Keep the default configuration in a regular file. Configuration files can be up to 1 MiB.
 

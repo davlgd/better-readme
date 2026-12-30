@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { ConfigError, validateDocuments } from './documents.mjs';
 import { EDITION } from './edition.mjs';
+import { validateInterfaces } from './interfaces.mjs';
 import { validateGroups } from './selection.mjs';
 import { loadProject } from './project.mjs';
 import content from './rules/content.mjs';
@@ -75,9 +76,9 @@ export function validateConfig(config, path = 'the configuration') {
   if (!isObject(config)) throw new ConfigError(`${path} must hold a JSON object`);
   for (const key of Object.keys(config)) {
     if (key === '$schema') continue; // editors add it
-    if (!['rules', 'options', 'include', 'documents', 'groups'].includes(key)) throw new ConfigError(`Unknown key "${key}" in ${path}: use rules, options, include, documents or groups`);
+    if (!['rules', 'options', 'include', 'documents', 'groups', 'interfaces'].includes(key)) throw new ConfigError(`Unknown key "${key}" in ${path}: use rules, options, include, documents, groups or interfaces`);
   }
-  const { rules = {}, options = {}, include = [], documents = [], groups = [] } = config;
+  const { rules = {}, options = {}, include = [], documents = [], groups = [], interfaces = [] } = config;
   if (!isObject(rules)) throw new ConfigError(`"rules" must be an object in ${path}`);
   if (!isObject(options)) throw new ConfigError(`"options" must be an object in ${path}`);
   if (!Array.isArray(include) || include.some((entry) => typeof entry !== 'string')) {
@@ -98,17 +99,17 @@ export function validateConfig(config, path = 'the configuration') {
       throw new ConfigError(`Option "${key}" must be a positive integer in ${path}`);
     }
   }
-  return { rules, options, include, documents: validateDocuments(documents, path), groups: validateGroups(groups, path) };
+  return { rules, options, include, documents: validateDocuments(documents, path), groups: validateGroups(groups, path), interfaces: validateInterfaces(interfaces, groups, path) };
 }
 
 /**
  * Checks a repository and returns its findings, sorted by file and line.
  * @param {string} root
- * @param {{rules?: Record<string, string>, options?: object, include?: string[], documents?: object[], groups?: object[]}} [config]
+ * @param {{rules?: Record<string, string>, options?: object, include?: string[], documents?: object[], groups?: object[], interfaces?: object[]}} [config]
  */
 export function check(root, config = {}) {
-  const { rules, options: custom, include, documents, groups } = validateConfig(config);
-  const project = loadProject(root, { include, documents, groups });
+  const { rules, options: custom, include, documents, groups, interfaces } = validateConfig(config);
+  const project = loadProject(root, { include, documents, groups, interfaces });
   if (project.missingIncludes.length > 0) {
     throw new ConfigError(`"include" names a path that isn't a file or a folder of the repository, or that is a symbolic link: ${project.missingIncludes.join(', ')}`);
   }
@@ -116,6 +117,7 @@ export function check(root, config = {}) {
   const known = new Set(RULES.map((rule) => rule.id));
   const findings = [];
   const taskChecks = [];
+  const interfaceChecks = [];
 
   for (const rule of RULES) {
     const level = rules[rule.id] ?? rule.level;
@@ -124,6 +126,7 @@ export function check(root, config = {}) {
       project,
       options,
       taskChecks,
+      interfaceChecks,
       report({ file, line, message, level: lower }) {
         const document = project.documents.find((candidate) => candidate.path === file);
         // A comment in the checked file can't silence a security rule: it would hide what the rule looks for.
@@ -175,6 +178,8 @@ export function check(root, config = {}) {
     selection: project.selection(),
     unavailable: project.unavailable,
     histories: project.histories,
+    interfaces: project.interfaces.map(({ source }) => source),
+    interfaceChecks,
     taskChecks,
     findings,
     counts,
