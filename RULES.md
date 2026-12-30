@@ -174,6 +174,8 @@ It computes anchors the way GitHub does for most headings: on 16 real READMEs, 3
 
 It compares paths with their letter case, as GitHub and Linux do, even on a system that ignores it.
 
+A host route to a named revision, such as `/owner/name/blob/ref/file`, needs separate verification. The checker skips recognized `blob`, `tree` and `raw` routes when it can identify the project. Without a matching identity, the checker treats these paths as local and can report them as missing.
+
 ### Consistency with the repository
 
 | Rule | Level | Requirement |
