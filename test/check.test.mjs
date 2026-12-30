@@ -533,6 +533,10 @@ test('the command line sets its exit code and writes a complete JSON report thro
   assert.equal(run(join(ROOT, 'no-such-folder')).status, 2);
   const invalid = repository({ ...CLEAN, '.betterreadme.json': 'null' });
   assert.equal(run(invalid).status, 2);
+  const syntax = run(repository({ ...CLEAN, '.betterreadme.json': '{\n\t"rules": bad\n}\n' }));
+  assert.equal(syntax.status, 2);
+  assert.match(syntax.stderr, /Invalid JSON/);
+  assert.doesNotMatch(syntax.stderr, /%0A|%09/);
   assert.match(run('--version').stdout, /^\d+\.\d+\.\d+\n$/);
 });
 

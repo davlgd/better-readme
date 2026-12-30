@@ -310,7 +310,7 @@ function githubSlug(root, pkg) {
 }
 
 /** Lists the files of the repository that Git doesn't ignore, or walks the tree without Git. */
-function listFiles(root) {
+function listFiles(root, unavailable) {
   const out = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (out != null) return { files: out.split('\0').filter(Boolean), fromGit: true };
   // Without Git, honor the folders the root .gitignore names, and stay shallow.
@@ -322,13 +322,14 @@ function listFiles(root) {
   );
   const files = [];
   const walk = (dir, depth) => {
-    for (const entry of listDir(join(root, dir))) {
+    for (const entry of listDir(join(root, dir), () => unavailable.add(dir || '.'))) {
       const path = dir ? `${dir}/${entry}` : entry;
       if (ignored.has(path) || ignored.has(entry)) continue;
       let stat;
       try {
         stat = lstatSync(join(root, path));
       } catch {
+        unavailable.add(path);
         continue;
       }
       if (stat.isDirectory()) {
@@ -340,6 +341,31 @@ function listFiles(root) {
   };
   walk('', 0);
   return { files, fromGit: false };
+}
+
+// A file listing can omit unreadable directories and list a directory
+// link as one file. Report those gaps without following a nested link.
+function probeRules(root, folder, dir, unavailable, budget, depth = 0) {
+  if (depth > 8 || --budget.folders < 0) {
+    unavailable.add(dir);
+    return;
+  }
+  for (const name of listDir(join(root, folder), () => unavailable.add(dir))) {
+    const path = dir + '/' + name;
+    if (name.toLowerCase() === '.git') continue;
+    if (--budget.entries < 0) {
+      unavailable.add(dir);
+      return;
+    }
+    const real = folder + '/' + name;
+    try {
+      const entry = lstatSync(join(root, real));
+      if (entry.isDirectory()) probeRules(root, real, path, unavailable, budget, depth + 1);
+      else if (entry.isSymbolicLink() && !internalEntry(root, real)?.entry?.isFile()) unavailable.add(path);
+    } catch {
+      unavailable.add(path);
+    }
+  }
 }
 
 function documentSource(root, path) {
@@ -368,9 +394,9 @@ function loadDocument(root, path, role) {
  */
 export function loadProject(root, options = {}) {
   root = resolve(root);
-  const { files, fromGit } = listFiles(root);
-
   const unavailable = new Set();
+  const { files, fromGit } = listFiles(root, unavailable);
+
   const uncertain = new Set();
   const track = (role) => (path, missing = false) => {
     unavailable.add(path);
@@ -402,8 +428,7 @@ export function loadProject(root, options = {}) {
       unavailable.add(dir);
       continue;
     }
-    // A real directory may be missing from the listing because it is unreadable.
-    listDir(join(root, folder.name), () => unavailable.add(dir));
+    probeRules(root, folder.name, dir, unavailable, { folders: 256, entries: 10000 });
     if (folder.name !== dir) ruleDirs.push([folder.name, pattern]);
     const prefix = folder.name + '/';
     let found = false;
@@ -455,8 +480,10 @@ export function loadProject(root, options = {}) {
   const add = (path, role) => {
     if (!path || documents.has(path)) return;
     const document = loadDocument(root, path, role);
-    if (document) documents.set(path, document);
-    else {
+    if (document) {
+      document.rootRule = role === 'agent' && isRuleFile(path);
+      documents.set(path, document);
+    } else {
       const location = internalEntry(root, path);
       if (location) track(role === 'agent' ? path : role)(path, location.missing);
     }
@@ -498,7 +525,10 @@ export function loadProject(root, options = {}) {
   // A refused manifest may contain the project's only declaration that
   // its code is proprietary. A known missing target cannot contain it.
   for (const name of ['package.json', 'Cargo.toml', 'pyproject.toml', 'composer.json']) {
-    if (unavailable.has(name) && !internalEntry(root, name)?.missing) uncertain.add('manifest');
+    if (unavailable.has(name) && !internalEntry(root, name)?.missing) {
+      uncertain.add('manifest');
+      if (name === 'pyproject.toml') uncertain.add('registry');
+    }
   }
   const licenseFiles = [];
   const licenseFamilies = [];

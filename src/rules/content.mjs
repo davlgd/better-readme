@@ -64,10 +64,18 @@ const ADDRESSED_TO_AGENT =
 
 // The target owns its file-relative links, even if an instruction alias
 // also needs independent task checks or stricter security checks.
+const linkSource = (file) => file.target && !file.symlink ? file.target : file.path;
 function eachLocation(project) {
   const documents = project.documents;
   const paths = new Set(documents.map((file) => file.path));
-  return documents.filter((file) => !file.target || !paths.has(file.target));
+  const seen = new Set();
+  return documents.filter((file) => {
+    if (file.target && paths.has(file.target)) return false;
+    const key = JSON.stringify([file.target ?? file.path, dirname(linkSource(file))]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 // Content is shared by aliases. Prefer the instruction role so a guide
@@ -479,7 +487,7 @@ export default [
     level: 'info',
     summary: 'A link to a file of the repository is relative, unless the README is published on PyPI, which shows it without the repository',
     check({ project, report }) {
-      if (!project.github || project.registry === 'PyPI') return;
+      if (!project.github || project.registry === 'PyPI' || project.uncertain.has('registry')) return;
       const own = new RegExp(`^https?://github\\.com/${project.github.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?:blob|tree)/(?:main|master|HEAD)/([^?#]+)`, 'i');
       for (const file of eachDocument(project)) {
         // Issues and pull requests are read outside the checkout.
@@ -674,7 +682,7 @@ export function localTarget(project, file, url) {
   if (path === '') return { path: null, fragment };
   // A linked folder changes the base for ".." in its documents. A link
   // to a single file still has its own containing folder.
-  const source = file.target && !file.symlink ? file.target : file.path;
+  const source = linkSource(file);
   const resolved = path.startsWith('/') ? normalize(path.slice(1)) : normalize(join(dirname(source), path));
   if (resolved.startsWith('..')) return null; // outside the repository
   return { path: resolved, fragment };
