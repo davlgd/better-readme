@@ -454,7 +454,7 @@ test('refused manifests can hold private terms, a missing target cannot', () => 
 test('explicit real paths behind ignored instruction links preserve their role and extension', () => {
   for (const [dir, name] of [['.claude', 'a.md'], ['.cursor', 'a.mdc']]) {
     const path = 'shared/rules/' + name;
-    const root = fixture({ '.gitignore': 'shared/\n', [path]: '<!-- Local instructions -->\n' });
+    const root = fixture({ '.gitignore': 'shared/\n', [path]: '<!-- Local instructions -->\nRun `npm run retired`. Read `src/gone.mjs`.\n', 'package.json': '{}', 'src/main.mjs': '' });
     mkdirSync(join(root, dir));
     symlinkSync('../shared/rules', join(root, dir, 'rules'), 'dir');
     assert.equal(spawnSync('git', ['-C', root, 'init', '-q']).status, 0);
@@ -463,6 +463,9 @@ test('explicit real paths behind ignored instruction links preserve their role a
     assert.deepEqual(result.unavailable, []);
     assert.deepEqual(result.documents, [{ path, kind: 'agent' }]);
     assert.ok(result.findings.some(({ rule }) => rule === 'security/hidden-comment'));
+    for (const id of ['consistency/commands-exist', 'consistency/paths-exist']) {
+      assert.ok(result.findings.some(({ rule }) => rule === id), id);
+    }
     assert.throws(() => check(root, { documents: [{ ...draft, path }] }), ConfigError);
   }
 });
@@ -582,4 +585,135 @@ test('the 128-folder task limit includes the starting directory', () => {
   assert.equal(partial.unavailable.length, 1);
   assert.match(partial.unavailable[0], /^mise-tasks\//);
   assert.equal(partial.taskChecks[0].reason, 'incomplete-manifest');
+});
+
+
+test('unreadable subfolders and nested directory links in a rule tree stay visible', () => {
+  const root = fixture({ '.claude/rules/team/start.md': 'Rule\n', 'shared/a.md': 'Rule\n' });
+  const external = fixture({ 'a.md': 'External\n' });
+  symlinkSync('../../shared', join(root, '.claude/rules/local'), 'dir');
+  symlinkSync(external, join(root, '.claude/rules/remote'), 'dir');
+  const restricted = process.platform !== 'win32' && process.getuid?.() !== 0;
+  try {
+    if (restricted) chmodSync(join(root, '.claude/rules/team'), 0);
+    for (const withGit of [false, true]) {
+      if (withGit) assert.equal(spawnSync('git', ['-C', root, 'init', '-q']).status, 0);
+      const { unavailable } = check(root);
+      for (const path of ['local', 'remote', ...(restricted ? ['team'] : [])]) {
+        assert.ok(unavailable.includes('.claude/rules/' + path), path);
+      }
+    }
+  } finally {
+    if (restricted) chmodSync(join(root, '.claude/rules/team'), 0o700);
+  }
+});
+
+test('a refused decoded link cannot add a line or terminal escapes to the text report', () => {
+  const root = fixture({ 'README.md': '# Setup\n\n[Details](ext/%0A::error::text%1B%5B2K)\n' });
+  symlinkSync(fixture({}), join(root, 'ext'), 'dir');
+  const run = spawnSync(process.execPath, [cli, root], { encoding: 'utf8' });
+  assert.match(run.stdout, /Unavailable local source: ext\/%0A::error::text%1B\[2K/);
+  assert.doesNotMatch(run.stdout, /\n::error::|\x1B/);
+  assert.ok(check(root).unavailable.includes('ext/\n::error::text\x1B[2K'));
+});
+
+test('two instruction folders sharing their link base report each broken link once', () => {
+  const root = fixture({ 'rules/style.md': '[Setup](missing.md)\n[Help](#missing)\n' });
+  for (const dir of ['.claude', '.windsurf']) {
+    mkdirSync(join(root, dir));
+    symlinkSync('../rules', join(root, dir, 'rules'), 'dir');
+  }
+  const findings = check(root).findings;
+  for (const id of ['links/relative-exists', 'links/anchor-exists']) {
+    assert.equal(findings.filter(({ rule }) => rule === id).length, 1);
+  }
+});
+
+test('refused contribution instructions and registry evidence leave link advice open', () => {
+  const root = fixture({
+    'README.md': '# Tool\n\n[Setup](https://github.com/example/sample/blob/main/setup.md)\n',
+    'setup.md': '# Setup\n', 'AGENTS.md': 'Instructions\n', 'package.json': '{"repository":"https://github.com/example/sample"}',
+  });
+  const rules = () => check(root).findings.map(({ rule }) => rule);
+  const external = fixture({ 'file.md': 'External\n' });
+  const ids = ['readme/agent-instructions', 'links/relative-in-repository'];
+  for (const id of ids) assert.ok(rules().includes(id));
+  for (const name of ['pyproject.toml', 'CONTRIBUTING.md']) symlinkSync(join(external, 'file.md'), join(root, name));
+  for (const id of ids) assert.ok(!rules().includes(id));
+});
+
+test('a rule folder linked to its parent and a task folder linked to the root are incomplete', () => {
+  const root = fixture({
+    '.claude/notes.md': '<!-- local instructions -->\n', 'README.md': 'Run `mise run task`.\n', 'mise.toml': '[tasks.other]\nrun = "ok"\n',
+  });
+  symlinkSync('.', join(root, '.claude/rules'), 'dir');
+  symlinkSync('.', join(root, 'mise-tasks'), 'dir');
+  const r = check(root);
+  assert.ok(!r.files.includes('.claude/rules/notes.md'));
+  for (const path of ['.claude/rules', 'mise-tasks']) assert.ok(r.unavailable.includes(path));
+  assert.equal(r.taskChecks[0].reason, 'incomplete-manifest');
+});
+
+
+test('multi-line argument errors remain readable without escaping a line break as a URL', () => {
+  const result = spawnSync(process.execPath, [cli, '--config', '--format', 'json'], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /--config/);
+  assert.doesNotMatch(result.stderr, /%0A/);
+});
+
+test('human diagnostics protect command margins and embedded markers', { skip: process.platform === 'win32' }, () => {
+  const file = '::error::report.md';
+  const root = fixture({
+    [file]: '[Details](./missing.md##[error])\n[More](<./a##vso[task.setvariable variable=X]v>)\n',
+    '.betterreadme.json': JSON.stringify({ include: [file] }),
+  });
+  const result = spawnSync(process.execPath, [cli, root], { encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /%3A:error::report\.md/);
+  assert.match(result.stdout, /%23#\[error\]/);
+  assert.match(result.stdout, /%23#vso\[task\.setvariable/);
+  assert.doesNotMatch(result.stdout, /^::|##[\w.-]*\[/m);
+});
+
+test('rule folder probing stops after eight levels and 256 folders including the root', () => {
+  const root = fixture({});
+  const rules = '.claude/rules';
+  const deep = rules + '/sub'.repeat(8);
+  mkdirSync(join(root, deep), { recursive: true });
+  assert.deepEqual(check(root).unavailable, []);
+  mkdirSync(join(root, deep, 'next'));
+  assert.deepEqual(check(root).unavailable, [deep + '/next']);
+
+  const wide = fixture({});
+  for (let i = 0; i < 255; i++) mkdirSync(join(wide, rules, 'folder' + i), { recursive: true });
+  assert.deepEqual(check(wide).unavailable, []);
+  mkdirSync(join(wide, rules, 'extra'));
+  const r = check(wide);
+  assert.equal(r.unavailable.length, 1);
+  assert.ok(r.unavailable[0].startsWith(rules + '/'));
+});
+
+test('a directory walk without Git records an unreadable component even without an include', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, () => {
+  const root = fixture({ 'packages/web/AGENTS.md': 'Private instructions\n' });
+  const dir = join(root, 'packages/web');
+  try {
+    chmodSync(dir, 0);
+    assert.ok(check(root).unavailable.includes('packages/web'));
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+});
+
+test('the rule probe counts entries across subdirectories and reports the first excess', () => {
+  const root = fixture({});
+  const rules = '.claude/rules';
+  const sub = rules + '/team';
+  mkdirSync(join(root, sub), { recursive: true });
+  for (let i = 0; i < 9999; i++) writeFileSync(join(root, sub, 'note' + i), '');
+  assert.deepEqual(check(root).unavailable, []);
+  writeFileSync(join(root, sub, 'extra'), '');
+  assert.deepEqual(check(root).unavailable, [sub]);
 });

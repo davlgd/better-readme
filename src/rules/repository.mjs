@@ -329,7 +329,7 @@ export default [
               message: `This paragraph copies ${first.file}:${first.line}: keep it in one file and link to it, so the two never diverge`,
             });
           } else if (!first) {
-            seen.set(key, { file: file.path, line, role: file.role, path: file.path, target: file.target });
+            seen.set(key, { file: file.path, line, role: file.role, path: file.path, target: file.target, rootRule: file.rootRule });
           }
         }
       }

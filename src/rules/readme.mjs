@@ -173,7 +173,7 @@ export default [
       const readme = project.readme;
       // A skill, or a rule file of a tool, isn't the entry point of an agent.
       const main = project.agents.find((agent) => agent.path === 'AGENTS.md') ?? project.agents.find((agent) => /^(CLAUDE|GEMINI)\.md$/.test(agent.path));
-      if (!readme || !main) return;
+      if (!readme || !main || project.uncertain.has('contributing')) return;
       const name = main.path.split('/').pop().toLowerCase();
       const mentioned = [readme, project.contributing]
         .filter(Boolean)

@@ -36,8 +36,14 @@ class Exit extends Error {
   }
 }
 
-function fail(message) {
-  process.stderr.write(`betterreadme: ${message}\n`);
+// Keep untrusted paths and diagnostics on one line in terminals and CI logs.
+function printable(value) {
+  return String(value).replace(/[\p{Cc}\u2028\u2029]/gu, encodeURIComponent)
+    .replace(/^(\s*)::/, '$1%3A:').replace(/##(?=[\w.-]*\[)/g, '%23#');
+}
+
+function fail(message, usage = false) {
+  process.stderr.write(`betterreadme: ${printable(message)}${usage ? '\n\n' + HELP : ''}\n`);
   throw new Exit(2);
 }
 
@@ -59,7 +65,7 @@ try {
     },
   });
 } catch (error) {
-  fail(`${error.message}\n\n${HELP}`);
+  fail(error.message.replace(/\s*\n\s*/g, ' '), true);
 }
 
 const { values, positionals } = args;
@@ -121,14 +127,14 @@ if (values.format === 'json') {
   for (const finding of result.findings) {
     if (finding.file !== current) {
       current = finding.file;
-      process.stdout.write(`\n${paint(1, current)}\n`);
+      process.stdout.write(`\n${paint(1, printable(current))}\n`);
     }
     const position = String(finding.line).padStart(5);
-    process.stdout.write(`${position}  ${paint(colors[finding.level], finding.level.padEnd(7))}  ${finding.message}  ${paint(2, finding.rule)}\n`);
+    process.stdout.write(`${position}  ${paint(colors[finding.level], finding.level.padEnd(7))}  ${printable(finding.message)}  ${paint(2, finding.rule)}\n`);
   }
-  for (const path of result.unavailable) process.stdout.write(`Unavailable local source: ${path}\n`);
+  for (const path of result.unavailable) process.stdout.write(`Unavailable local source: ${printable(path)}\n`);
   const { error, warning, info } = result.counts;
-  const checked = result.files.length > 0 ? result.files.join(', ') : 'no documentation file';
+  const checked = result.files.length > 0 ? result.files.map(printable).join(', ') : 'no documentation file';
   process.stdout.write(`\nChecked ${checked}: ${error} error(s), ${warning} warning(s), ${info} info(s)\n`);
 }
 

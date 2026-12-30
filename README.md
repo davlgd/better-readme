@@ -13,7 +13,7 @@ The project provides:
 - [`RULES.md`](./RULES.md): 56 rules a script checks, and 30 rules to review by hand
 - [`bin/betterreadme.mjs`](./bin/betterreadme.mjs): the checker, which reports each finding with a file and a line
 - [`SKILL.md`](./SKILL.md): an [agent skill](https://agentskills.io/) to audit, fix, or write these files
-- [`templates/`](./templates/): the outline of each file
+- [`templates/`](./templates/) with writing outlines, issue forms and pull request forms
 
 ## Status
 
@@ -185,7 +185,11 @@ Automatic discovery can follow up to 16 symbolic links inside the repository for
 
 For file tasks, the checker visits at most 128 folders per task root, counting the root. Folders beyond the limit also appear in `unavailable`.
 
-Linked instruction folders use the files listed under their real path. If discovery finds no matching files in a linked folder, the report lists that folder as unavailable. Check the real folder explicitly to include ignored instructions.
+Linked instruction folders use the files listed under their real path. If discovery finds no matching files in a linked folder, the report lists that folder as unavailable. Check the real folder explicitly to include ignored instructions. It retains the root task context.
+
+A link to a folder inside a rules directory is reported as unavailable. Discovery checks for unreadable folders and nested links up to eight levels deep within each rules directory. After 256 folders or 10,000 entries it reports the remaining inspection gap. These probes do not expand the file selection.
+
+Ignored files can escape discovery without a report, even in a rules directory. Without Git, so can files nested under more than four folders. Name each file in `include` to check it.
 
 ### Check other files
 

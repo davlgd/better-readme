@@ -63,7 +63,7 @@ export function loadConfig(root, explicitPath) {
   try {
     config = JSON.parse(text);
   } catch (error) {
-    throw new ConfigError(`Invalid JSON in ${path}: ${error.message}`);
+    throw new ConfigError(`Invalid JSON in ${path}: ${error.message.replace(/\s+/g, ' ')}`);
   }
   return validateConfig(config, path);
 }

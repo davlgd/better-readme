@@ -6,7 +6,7 @@ export class ConfigError extends Error {}
 
 /** Tells whether an instruction file belongs to a subfolder, where commands run against another manifest. */
 export function isNested(file) {
-  return file.role === 'agent' && /^[^.][^/]*\//.test(file.path) && !/(^|\/)SKILL\.md$/.test(file.path);
+  return file.role === 'agent' && !file.rootRule && /^[^.][^/]*\//.test(file.path) && !/(^|\/)SKILL\.md$/.test(file.path);
 }
 
 export function localPath(value) {
