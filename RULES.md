@@ -9,6 +9,8 @@ The rules come in two kinds:
 
 Each rule has an identifier, to name it in a report, a configuration, or a review. What the rules leave out is listed under [out of scope](#out-of-scope).
 
+The [README edition](./editions/0.2.0/README.md) defines a scoped self-assessment. This broader catalog provides supporting evidence and recommendations.
+
 ## Scope
 
 The rules assume a public repository with one project at its root. They assume GitHub, or a forge that renders Markdown the same way. Outside this frame, four limits apply.
@@ -128,7 +130,7 @@ A study of 393 READMEs found the purpose of the project in a quarter of them, an
 | `structure/line-wrap` | info | A paragraph stays on one line: the editor wraps it, and editing a sentence never reflows the lines around it |
 | `structure/callouts` | info | A file holds at most two callouts, such as `> [!NOTE]`: beyond that, readers stop noticing them |
 | `structure/final-newline` | warning | A file ends with exactly one newline character |
-| `content/no-placeholder` | warning | No leftover placeholder outside headings: `TBD`, a `TODO` or `FIXME` that stands for the content, or a phrase such as "coming soon" or "lorem ipsum" |
+| `content/no-placeholder` | warning | Replace the prompts of the minimal README outline. Outside headings, remove `TBD`, standalone `TODO` and `FIXME` markers and stock phrases such as "coming soon" or "lorem ipsum" |
 
 Headings are the navigation of a file. Readers scan them, GitHub builds its outline from them, and links target their anchors. An emoji or a duplicate changes an anchor in a way nobody guesses.
 
@@ -180,17 +182,39 @@ It compares paths with their letter case, as GitHub and Linux do, even on a syst
 | `project/license` | error | The repository has a license file at its root, such as `LICENSE`, `COPYING`, or a `LICENSES/` folder, unless a manifest declares it `UNLICENSED` or proprietary |
 | `project/security-policy` | info | The repository has a `SECURITY.md` telling how to report a vulnerability privately, unless a manifest declares it `UNLICENSED` or proprietary |
 
+**Task evidence.** With the task rule active, `taskChecks` in the JSON report lists each recognized task occurrence before grouping findings or applying inline directives. Each row gives the location, runner, status (`declared`, `missing` or `skipped`) and reason. Unsupported shell syntax may yield no rows at all. The report omits arguments from these rows.
+
+Declared and missing tasks cite `manifest`. For a skipped task, look up its reason below.
+
+| Reason | What remains uncertain |
+| --- | --- |
+| `nested-instructions` | The instruction file belongs to a subfolder with its own context. |
+| `changed-directory` | An earlier command may have left the root. |
+| `selection-or-optional` | An option targets another package or folder, or tolerates a missing task. |
+| `unsupported-argument` | The argument may use an expression or an unsupported name. |
+| `incomplete-manifest` | The manifest cannot be parsed, competes with another one or may declare additional tasks. |
+| `no-manifest` | No manifest supplies the runner's task list. |
+| `possible-file` | The argument may name a file or path. |
+
 **Task runners.** The checker knows the tasks of npm, pnpm, Yarn, Bun, Make, just, Mise, Task, Composer, and Deno, in their `run` form. It doesn't read shorthands such as `yarn lint`.
 
 **Skipped commands.** `consistency/commands-exist` skips:
 
 - A command that targets another package or folder
-- The commands that follow a `cd` to another folder than the clone, until the next heading
+- The commands that follow a `cd` to another folder than the clone, until a `cd` into a clone of this project, a matching `popd` or the next heading. The checker cannot infer a return from `cd ..` or `cd -`
 - A runner that has no manifest at the root
+- All targets when several Makefiles compete, or a Makefile includes targets or defines them dynamically
+- All tasks for a runner whose manifest cannot be parsed or whose imports or aliases make its list incomplete
+- Commands inside a quoted argument, a substitution or a subshell in parentheses
+- The rest of a block from a here-document, function declaration, `case` construct, unfinished quote or unmatched parenthesis. The scanner also stops at a line longer than 20,000 characters or more than 100 continuations
 
-The clone is the folder that a `git clone` of the same block names, or one named after the repository. A folder that doesn't exist also counts as the clone, when the `cd` opens the block.
+Each section is read in order. A directory change applies to both inline instructions and blocks. The scanner recognizes literal invocations at the start of a command, including after a chain separator or a keyword such as `then` or `do`. It joins simple backslash continuations. In any supported block with dollar prompts, only prompted commands and their continuations count as input. It does not interpret shell code. If an unread part of a block might change directories, later blocks in the section lose the assumed working directory. A task missing from a script manifest is still missing if a folder has the same name. File runners may accept paths.
 
-**Commands in a sentence.** `make`, `just`, and `task` are read as commands only after a verb such as "run" or "use".
+At the root, a `git clone` in the same block supplies a destination for the next directory change. Once the reader leaves the root, the clone source must also carry a name of this project.
+
+Without a clone, the checker accepts the project name or a simple folder name opening a block if that folder is absent and the reader starts at the root. An existing subfolder can be a nested package even when its name matches the project. Mentioning `cd` alone in prose does not move the reader.
+
+**Commands in a sentence.** `make`, `just`, and `task` need an introductory verb such as "run" or "use" at the start of an inline example. After a command separator they need no such verb.
 
 **Paths.** `consistency/paths-exist` skips a line that says the path is created, generated, or written.
 
@@ -368,7 +392,7 @@ The research notes in [`research/`](./research/) list about 120 candidate rules.
 | Tool versions, package name, and description against the manifests | Reviewed, `review/requirements` and `review/names` | Not attempted in this version: each ecosystem writes versions and install commands differently |
 | The title against the name of the project | Reviewed, `review/names` | A project name and its title differ legitimately |
 | The length of the description, a description that leads with the value for the user | Declined | Not attempted in this version |
-| A README left as its generator wrote it | Declined | Would need the text of each generator: `content/no-placeholder` only knows the outlines of this project |
+| A README left as its generator wrote it | Declined | Would need the text of each generator: `content/no-placeholder` knows common markers and the exact prompts of the minimal outline |
 | The license of the README as an SPDX identifier, a restrictive license stated near the top | Partly: `consistency/license-matches` | The rule compares names, and doesn't ask for a format or a position |
 | Fixed section names and order, steps written as numbered imperatives | Declined | Guides disagree, and real READMEs use thousands of distinct headings |
 | File name in capitals, a README in another markup | Declined | GitHub accepts both; the checker reads Markdown only, and says so |

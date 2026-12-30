@@ -9,6 +9,11 @@ const RUNNABLE = new Set(['bash', 'sh', 'shell', 'zsh']);
 // `TBD` always does. A sentence that only mentions a marker, such as "add a TODO", doesn't.
 const PLACEHOLDER =
   /^\W*(TODO|FIXME)\b\s*[:.!]?\s*$|^\W*(TODO|FIXME)\s*:|:\s*(TODO|FIXME)\b|\bTBD\b|^Project name$|\bReplace each comment with content\b|\blorem ipsum\b|\bcoming soon\b|\bunder construction\b|\bto be (written|completed|documented|defined)\b/i;
+const OUTLINE_PROMPTS = new Set([
+  'Describe the reader, the task and one important limit in two sentences.',
+  'Give one path from the prerequisites to a visible result. Say what changes and how the reader knows it worked.',
+  'Link to the relevant guide, support channel and contribution instructions. State the license and link to the terms.',
+]);
 const VAGUE_LINK = /^(here|click here|this|this link|link|this page|read more|more|see here)$/i;
 const FILLER =
   /\b(please note|note that|keep in mind|feel free to|basically|simply|just|obviously|straightforward|easily|of course|needless to say|as you (may|might|probably) know)\b/gi;
@@ -226,12 +231,16 @@ export default [
   {
     id: 'content/no-placeholder',
     level: 'warning',
-    summary: 'No leftover placeholder outside headings: `TBD`, a `TODO` or `FIXME` that stands for the content, or a phrase such as "coming soon" or "lorem ipsum"',
+    summary: 'Replace the prompts of the minimal README outline. Outside headings, remove `TBD`, standalone `TODO` and `FIXME` markers and stock phrases such as "coming soon" or "lorem ipsum"',
     check({ project, report }) {
       for (const file of eachDocument(project)) {
         for (const [line, text] of proseLines(file.doc)) {
           // A section named after a marker, such as a list of tasks, is content.
           if (/^ {0,3}#{2,6}\s/.test(text)) continue;
+          if (OUTLINE_PROMPTS.has(text.trim())) {
+            report({ file: file.path, line, message: 'Replace the prompt from the minimal README outline with project details' });
+            continue;
+          }
           const match = PLACEHOLDER.exec(unquoted(text).replace(/^\s*(?:[-*+>]|\d+[.)]|#)\s*/, ''));
           if (match) {
             report({

@@ -145,10 +145,29 @@ function readCommands(root) {
   // Runners whose manifest can declare tasks this scan can't see.
   const lenient = new Set();
 
-  const pkg = readJson(join(root, 'package.json'));
+  const entries = new Set(listDir(root));
+  function manifest(name, runner, field) {
+    const value = readJson(join(root, name));
+    const tasks = value?.[field];
+    if (!value || Array.isArray(value)) {
+      if (entries.has(name)) lenient.add(runner);
+      return null;
+    }
+    // Keep independent metadata when only the task list is unusable.
+    if (tasks !== undefined && (!tasks || typeof tasks !== 'object' || Array.isArray(tasks))) {
+      lenient.add(runner);
+      return { ...value, [field]: undefined };
+    }
+    return value;
+  }
+  const pkg = manifest('package.json', 'npm', 'scripts');
   if (pkg) commands.npm = new Set(Object.keys(pkg.scripts ?? {}));
 
-  const makefile = readText(join(root, 'Makefile')) ?? readText(join(root, 'makefile')) ?? readText(join(root, 'GNUmakefile'));
+  // The selected dialect determines which of several build files applies.
+  // Case-insensitive volumes must not count one file twice.
+  const candidates = ['GNUmakefile', 'makefile', 'Makefile'].filter((name) => entries.has(name));
+  const makefile = candidates.length === 1 ? readText(join(root, candidates[0])) : null;
+  if (candidates.length > 1) lenient.add('make');
   if (makefile != null) {
     commands.make = new Set();
     for (const match of makefile.matchAll(/^([A-Za-z0-9_.%/-]+(?:[ \t]+[A-Za-z0-9_.%/-]+)*)[ \t]*:(?!=)/gm)) {
@@ -201,10 +220,11 @@ function readCommands(root) {
     if (/^includes:/m.test(taskfile)) lenient.add('task');
   }
 
-  const composer = readJson(join(root, 'composer.json'));
+  const composer = manifest('composer.json', 'composer', 'scripts');
   if (composer) commands.composer = new Set(Object.keys(composer.scripts ?? {}));
 
-  const deno = readJson(join(root, 'deno.json')) ?? readJson(join(root, 'deno.jsonc'));
+  const deno = manifest('deno.json', 'deno', 'tasks') ?? manifest('deno.jsonc', 'deno', 'tasks');
+  if (deno && lenient.has('npm')) lenient.add('deno');
   // `deno task` also runs the scripts of package.json.
   if (deno) commands.deno = new Set([...Object.keys(deno.tasks ?? {}), ...(commands.npm ?? [])]);
 
@@ -421,7 +441,7 @@ export function loadProject(root, options = {}) {
     registry: manifests.registry,
     github: githubSlug(root, pkg),
     // Names under which a reader may have cloned the repository.
-    names: new Set([root.split(sep).pop(), pkg?.name, githubSlug(root, pkg)?.split('/')[1]].filter(Boolean).map((name) => name.toLowerCase())),
+    names: new Set([root.split(sep).pop(), pkg?.name, githubSlug(root, pkg)?.split('/')[1]].filter((name) => typeof name === 'string' && name).map((name) => name.toLowerCase())),
     hasSecurityPolicy: Boolean(findFile(root, ['', '.github', 'docs'], /^security(\.(md|txt))?$/i)),
     hasAiPolicy: Boolean(findFile(root, ['', '.github', 'docs'], /^ai[-_](policy|usage|contributions?)(\.md)?$/i)),
     commands,

@@ -1,29 +1,34 @@
 // Rules that compare the documentation with the repository: the commands and paths it
 // names, the files a project provides, and how instruction files share their content.
 
+import { logicalLines, segments } from '../shell.mjs';
 import { dirname } from 'node:path';
 
 import { inlineCodeSpans, wordCount } from '../markdown.mjs';
 
 const RUNNABLE = new Set(['bash', 'sh', 'shell', 'zsh', 'console', 'shell-session']);
 
-// How each task runner is called, and which manifest declares its tasks. A runner whose
-// name is also a common word is only read at the start of a command.
-const RUNNERS = [
-  { runner: 'npm', manifest: 'package.json', pattern: /\b(?:npm|pnpm|yarn|bun) run(?:-script)? ([A-Za-z0-9_:.-]+)/g },
-  { runner: 'npm', manifest: 'package.json', pattern: /\bnpm (test)\b/g },
-  { runner: 'make', manifest: 'the Makefile', pattern: /(?:^|&&|;|\|\|)\s*make ([A-Za-z0-9_.-]+)(?=\s|$)/g },
-  { runner: 'just', manifest: 'the justfile', pattern: /(?:^|&&|;|\|\|)\s*just ([A-Za-z_][A-Za-z0-9_-]*)(?=\s|$)/g },
-  { runner: 'mise', manifest: 'mise.toml', pattern: /\bmise run ([A-Za-z0-9_:-]+)/g },
-  { runner: 'task', manifest: 'the Taskfile', pattern: /(?:^|&&|;|\|\|)\s*task ([A-Za-z0-9_:.-]+)(?=\s|$)/g },
-  { runner: 'composer', manifest: 'composer.json', pattern: /\bcomposer run(?:-script)? ([A-Za-z0-9_:.-]+)/g },
-  { runner: 'deno', manifest: 'deno.json', pattern: /\bdeno task ([A-Za-z0-9_:.-]+)/g },
-];
+const MANIFESTS = {
+  npm: 'package.json', make: 'the Makefile', just: 'the justfile', mise: 'mise.toml',
+  task: 'the Taskfile', composer: 'composer.json', deno: 'deno.json',
+};
+
+function taskInvocation(words) {
+  const [tool, verb, arg] = words;
+  if (!verb) return;
+  if (WORD_RUNNERS.has(tool)) return { runner: tool, name: verb, size: 2 };
+  if (tool === 'npm' && verb === 'test') return { runner: tool, name: verb, size: 2 };
+  if (!arg) return;
+  if ((tool === 'deno' && verb === 'task') || (tool === 'mise' && verb === 'run')) return { runner: tool, name: arg, size: 3 };
+  if (!['run', 'run-script'].includes(verb)) return;
+  if (tool === 'composer') return { runner: tool, name: arg, size: 3 };
+  if (['npm', 'pnpm', 'yarn', 'bun'].includes(tool)) return { runner: 'npm', name: arg, size: 3 };
+}
+
 // A command that targets another package or folder, or tolerates a missing task, can't be checked.
 const ELSEWHERE = /\s(-w|--workspace|--workspaces|--filter|--prefix|--cwd|-C|--dir|--directory|-f|--file|--if-present|-r|--recursive)\b/;
 const WORD_RUNNERS = new Set(['make', 'just', 'task']);
 const INTRODUCES_COMMAND = /\b(run|runs|running|ran|use|uses|using|execute|executes|with|via|call|calls|invoke|invokes|type|try|launch|start)\s*:?\s*$/i;
-const MOVE = /(?:^|[\s;&|(])(?:cd|pushd)\s+["']?([^\s"';&|)]+)/;
 // Words telling that a path is still to be created, or is produced by a command.
 const NOT_YET_THERE = /\b(creat(e|es|ed|ing)|generat(e|es|ed|ing)|writes?|written|will be|produc(e|es|ed)|outputs?|saved?|saves|stored?|stores|export(s|ed)?|download(s|ed)?|cop(y|ies|ied)|renamed?|touch|mkdir)\b/i;
 
@@ -73,40 +78,80 @@ function licensesNamed(text) {
   return names;
 }
 
-/** Yields the commands of a file: the lines of its shell code blocks, then its inline code. */
-function* commandLines(project, file) {
-  const headingLines = file.doc.headings.map((heading) => heading.line);
-  let moved = false;
-  let previousEnd = 0;
-  for (const block of file.doc.codeBlocks) {
-    // A section starts from the root of the repository again.
-    if (headingLines.some((line) => line > previousEnd && line < block.line)) moved = false;
-    previousEnd = block.endLine;
-    if (!RUNNABLE.has(block.lang)) continue;
-    let cloned = null;
-    for (let offset = 0; offset < block.content.length; offset++) {
-      const text = block.content[offset].replace(/^\s*\$\s+/, '').replace(/\s+#\s.*$/, '');
-      if (/^\s*#/.test(text)) continue;
-      // `git clone` names the folder of the clone: its last argument, or the end of the address.
-      const clone = /\bgit clone\b(?:\s+-{1,2}\S+(?:[ =]\S+)?)*\s+(\S+)(?:\s+([^\s;&|]+))?/.exec(text);
-      if (clone) cloned = (clone[2] ?? clone[1].replace(/\/$/, '').split(/[/:]/).pop().replace(/\.git$/, '')).replace(/\/$/, '').toLowerCase();
-      // After moving to a folder of the repository, commands no longer run against the root manifest.
-      const move = MOVE.exec(text);
-      // The folder of a clone is the root. Another folder is a part of the repository, or a project the reader just generated.
-      const target = move ? move[1].replace(/\/$/, '').toLowerCase() : null;
-      const elsewhere = move && !/^(\.|~|\/|\$|-)/.test(move[1]) && !project.names.has(target) && target !== cloned;
-      if (elsewhere && (project.isDirectory(move[1]) || offset > 0)) {
-        if (!/\(\s*(?:cd|pushd)\b/.test(text)) moved = true;
-        continue;
+// Keep prose and shell blocks in reading order. Both inherit the section's
+// working directory. A heading starts a fresh sequence of instructions.
+function* instructions(file) {
+  const headings = new Set(file.doc.headings.map(({ line }) => line));
+  const blocks = new Map(file.doc.codeBlocks.map((block) => [block.line, block]));
+  for (const [index, raw] of file.doc.lines.entries()) {
+    const line = index + 1;
+    if (headings.has(line)) yield { reset: true };
+    const block = blocks.get(line);
+    if (block && RUNNABLE.has(block.lang)) {
+      for (const item of logicalLines(block)) yield { ...item, block };
+    }
+    if (file.doc.kinds[index] !== 'prose') continue;
+    for (const span of inlineCodeSpans(raw)) {
+      for (const [position, words] of (segments(span.text.replace(/^\s*\$\s+/, '')) ?? []).entries()) {
+        yield { line, words, before: position ? undefined : raw.slice(0, span.column - 1), offset: position + 1 };
       }
-      if (/(?:^|[\s;&|])popd\b/.test(text)) moved = false;
-      if (!moved) yield { line: block.line + 1 + offset, text };
     }
   }
-  for (let index = 0; index < file.doc.lines.length; index++) {
-    if (file.doc.kinds[index] !== 'prose') continue;
-    const line = file.doc.lines[index];
-    for (const span of inlineCodeSpans(line)) yield { line: index + 1, text: span.text, before: line.slice(0, span.column - 1) };
+}
+
+function* commandLines(project, file) {
+  const folder = (value) => value?.replace(/^(?:\.\/)+(?=.)/, '').replace(/(?<!\/)\/+$/, '').toLowerCase();
+  const directories = [];
+  let moved = false;
+  let previous;
+  let cloned;
+  for (const { words, line, offset, unread, mayMove, reset, block, before } of instructions(file)) {
+    if (reset) {
+      moved = false;
+      directories.length = 0;
+      cloned = null;
+      continue;
+    }
+    if (previous !== block) cloned = null;
+    previous = block;
+    if (unread) {
+      if (mayMove) {
+        moved = true;
+        directories.length = 0;
+      }
+      continue;
+    }
+    const [tool, arg] = words;
+    if (tool === 'git' && arg === 'clone' && words.length >= 3) {
+      // Keep the destination whole. Ignore options and simple redirections
+      // after it, which would otherwise look like a different directory.
+      const address = words.findIndex((value, i) => i >= 2 && !value.startsWith('-') && /^(?:[a-z][\w+.-]*:\/\/|[^/\s:@]+@[^/\s:@]+:)/i.test(value));
+      const source = address >= 0 ? address : 2;
+      const destination = words[source + 1];
+      const named = destination && !/^(?:-|[0-9]*[<>])/.test(destination);
+      const name = folder(words[source]).split(/[/:]/).pop().replace(/\.git$/, '');
+      cloned = { destination: named ? folder(destination) : name, name };
+    }
+    if (tool === 'cd' || tool === 'pushd') {
+      // A bare name in a sentence usually mentions the command.
+      if (words.length === 1 && before !== undefined && !INTRODUCES_COMMAND.test(before)) continue;
+      if (tool === 'pushd') directories.push(moved);
+      const target = folder(arg);
+      if (target === '.') continue;
+      // A nested package may share the project's name. After leaving
+      // the root, require both a known source and its clone destination.
+      if (target && target === cloned?.destination) moved = moved && !project.names.has(cloned.name);
+      else if (moved || !target || project.isDirectory(arg)) moved = true;
+      else if (!project.names.has(target) && (/^[.~/$-]/.test(arg) || target.includes('/') || offset > 0)) moved = true;
+      cloned = null;
+      continue;
+    }
+    if (tool === 'popd') {
+      if (before !== undefined && !INTRODUCES_COMMAND.test(before)) continue;
+      moved = directories.pop() ?? true;
+      cloned = null;
+    }
+    yield { line, words, moved, before };
   }
 }
 
@@ -190,34 +235,41 @@ export default [
     id: 'consistency/commands-exist',
     level: 'error',
     summary: 'Every task the documentation runs, such as `npm run lint` or `make test`, is declared in the manifest of its runner',
-    check({ project, report }) {
+    check({ project, report, taskChecks }) {
       for (const file of eachDocument(project)) {
-        if (isNested(file)) continue;
         const reported = new Set();
-        // An option that targets another package only excuses the command that carries it, not those chained after it.
-        const commands = [...commandLines(project, file)].flatMap(({ line, text, before }) =>
-          text.split(/\s*(?:&&|\|\||;)\s*/).map((part, position) => ({ line, text: part, before: position === 0 ? before : undefined })),
-        );
-        for (const { line, text, before } of commands) {
-          if (ELSEWHERE.test(text)) continue;
-          for (const { runner, manifest, pattern } of RUNNERS) {
-            const declared = project.commands[runner];
-            if (!declared || project.lenientRunners.has(runner)) continue;
-            // In a sentence, `just fine` or `task id` aren't commands: a verb must introduce them.
-            if (before !== undefined && WORD_RUNNERS.has(runner) && !INTRODUCES_COMMAND.test(before)) continue;
-            for (const match of text.matchAll(pattern)) {
-              const name = match[1];
-              if (declared.has(name) || reported.has(`${runner}:${name}`)) continue;
-              // `bun run` and `deno task` also take a file, and a leading dash is an option.
-              if (name.startsWith('-') || /\.[cm]?[jt]sx?$/.test(name) || project.exists(name)) continue;
-              reported.add(`${runner}:${name}`);
-              report({
-                file: file.path,
-                line,
-                message: `\`${match[0].replace(/^[\s;&|]+/, '')}\` runs "${name}", which ${manifest} doesn't declare`,
-              });
-            }
+        for (const { line, words, before, moved } of commandLines(project, file)) {
+          const task = taskInvocation(words);
+          if (!task) continue;
+          const { runner, name, size } = task;
+          if (before !== undefined && WORD_RUNNERS.has(runner) && !INTRODUCES_COMMAND.test(before)) continue;
+          const record = (status, reason) => taskChecks.push({ file: file.path, line, runner, status, reason });
+          const declared = project.commands[runner];
+          let skip;
+          if (isNested(file)) skip = 'nested-instructions';
+          else if (moved) skip = 'changed-directory';
+          else if (ELSEWHERE.test(' ' + words.join(' '))) skip = 'selection-or-optional';
+          else if (!/^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*$/.test(name) || (runner === 'just' && !/^[A-Za-z_]/.test(name))) skip = 'unsupported-argument';
+          else if (project.lenientRunners.has(runner)) skip = 'incomplete-manifest';
+          else if (!declared) skip = 'no-manifest';
+          else if (!declared.has(name) && ['bun', 'deno'].includes(words[0]) && (/\.[cm]?[jt]sx?$/.test(name) || (project.exists(name) && !project.isDirectory(name)))) skip = 'possible-file';
+          else if (!declared.has(name) && runner === 'make' && project.exists(name)) skip = 'possible-file';
+          if (skip) {
+            record('skipped', skip);
+            continue;
           }
+          if (declared.has(name)) {
+            record('declared', 'manifest');
+            continue;
+          }
+          record('missing', 'manifest');
+          if (reported.has(`${runner}:${name}`)) continue;
+          reported.add(`${runner}:${name}`);
+          report({
+            file: file.path,
+            line,
+            message: `\`${words.slice(0, size).join(' ')}\` runs "${name}", which ${MANIFESTS[runner]} doesn't declare`,
+          });
         }
       }
     },
