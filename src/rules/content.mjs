@@ -568,7 +568,7 @@ export default [
     id: 'security/secret',
     level: 'error',
     summary: 'No access token, private key, or password in the address of a remote service, even in an example: use a variable name, or a value that is visibly fake',
-    check({ project, report }) {
+    check({ project, report, audit }) {
       for (const file of eachDocument(project)) {
         file.doc.lines.forEach((line, index) => {
           // Every candidate of the line is judged: a placeholder mustn't hide the real value that follows it.
@@ -582,7 +582,16 @@ export default [
             .map((match) => ({ text: match[0], index: match.index }));
           const [first] = [...candidates, ...urlPasswords(line)].sort((a, b) => a.index - b.index);
           if (first) {
-            report({ file: file.path, line: index + 1, message: `\`${first.text.slice(0, 12)}\u2026\` looks like a real secret: revoke it if it is one, and replace it with a variable name` });
+            // A header can stay unchanged while the material below it changes.
+            // Keep only an internal comparison fingerprint of the body.
+            let evidence;
+            if (audit && candidates.some(({ text }) => text.startsWith('-----BEGIN'))) {
+              const lines = file.doc.lines;
+              let end = index + 1;
+              while (end < lines.length && /^[A-Za-z0-9+/=]+$/.test(lines[end].replace(/^[>\s]+/, '').trimEnd())) end++;
+              evidence = audit.fingerprint(lines.slice(index + 1, end).join('\n'));
+            }
+            report({ file: file.path, line: index + 1, evidence, message: `\`${first.text.slice(0, 12)}\u2026\` looks like a real secret: revoke it if it is one, and replace it with a variable name` });
           }
         });
       }
@@ -611,14 +620,15 @@ export default [
     id: 'security/hidden-comment',
     level: 'warning',
     summary: 'An agent instruction file has no HTML comment, and no other file has a comment addressed to an agent: some agents read what the rendered page hides',
-    check({ project, report }) {
+    check({ project, report, audit }) {
       for (const file of eachDocument(project)) {
         for (const comment of file.doc.comments) {
           if (TOOL_COMMENT.test(comment.text)) continue;
+          const evidence = audit?.fingerprint(comment.text);
           if (file.instruction) {
-            report({ file: file.path, line: comment.line, message: 'Comment in an agent instruction file: write the text visibly, or remove it' });
+            report({ file: file.path, line: comment.line, evidence, message: 'Comment in an agent instruction file: write the text visibly, or remove it' });
           } else if (ADDRESSED_TO_AGENT.test(comment.text)) {
-            report({ file: file.path, line: comment.line, message: 'This comment addresses an agent, out of sight of reviewers: write the text visibly, or remove it' });
+            report({ file: file.path, line: comment.line, evidence, message: 'This comment addresses an agent, out of sight of reviewers: write the text visibly, or remove it' });
           }
         }
       }

@@ -128,14 +128,23 @@ function* instructions(file) {
     const hidden = [...blankInlineCode(raw).matchAll(/<!--.*?(?:-->|$)/g)];
     for (const span of spans) {
       if (hidden.some(({ index: start, 0: text }) => span.column > start && span.column <= start + text.length)) continue;
-      for (const [position, words] of (segments(span.text.replace(/^\s*\$\s+/, '')) ?? []).entries()) {
-        yield { line, words, intro: raw.slice(0, span.column - 1), before: position ? undefined : raw.slice(0, span.column - 1), offset: position + 1 };
+      const intro = raw.slice(0, span.column - 1);
+      const parsed = segments(span.text.replace(/^\s*\$\s+/, ''));
+      if (!parsed) {
+        // An apostrophe or a parenthesis in a term is not a failed command.
+        if (/\b(?:run|execute|invoke|type|try|use|call|launch|start|lancez|exécutez|utilisez)\s*:?\s*$/i.test(intro)) {
+          yield { line, unread: true };
+        }
+        continue;
+      }
+      for (const [position, words] of parsed.entries()) {
+        yield { line, words, intro, before: position ? undefined : intro, offset: position + 1 };
       }
     }
   }
 }
 
-function* commandLines(project, file) {
+function* commandLines(project, file, audit) {
   const folder = (value) => value?.replace(/^(?:\.\/)+(?=.)/, '').replace(/(?<!\/)\/+$/, '').toLowerCase();
   const directories = [];
   let moved = false;
@@ -153,6 +162,7 @@ function* commandLines(project, file) {
     if (previous !== block) cloned = null;
     previous = block;
     if (unread) {
+      audit?.unread(file, line, block ? block.line + block.content.length : line, 'shell');
       if (mayMove) {
         moved = true;
         directories.length = 0;
@@ -231,7 +241,7 @@ export default [
     id: 'consistency/license-matches',
     level: 'error',
     summary: 'The license that a manifest declares, and the one the README names, is a license of the license files',
-    check({ project, report }) {
+    check({ project, report, audit }) {
       const families = new Set(project.licenseFamilies);
       if (families.size === 0) return;
       const held = [...families].join(' and ');
@@ -240,7 +250,9 @@ export default [
         if (/^SEE LICEN[CS]E IN/i.test(license.trim())) continue;
         const names = licensesNamed(license);
         // A name this list doesn't know can't be compared.
-        if (names.size > 0 && !matches(names)) {
+        if (names.size === 0) continue;
+        audit?.licenses.add(manifest);
+        if (!matches(names)) {
           report({ file: manifest, line: 1, message: `${manifest} declares "${license}", but the license file holds ${held}` });
         }
       }
@@ -258,6 +270,7 @@ export default [
         const names = licensesNamed(text);
         // The first line that names a license speaks for the project: the next ones may be about its dependencies.
         if (names.size === 0) continue;
+        audit?.licenses.add(readme.path);
         if (!matches(names)) {
           report({ file: readme.path, line: index + 1, message: `The README names ${[...names].join(' and ')}, but the license file holds ${held}` });
         }
@@ -286,9 +299,10 @@ export default [
         const seen = series.get(scope);
         for (const { line, id } of history.entries) {
           if (seen.has(id)) {
-            report({ file: history.file, line, message: `Release "${id}" was already listed at ${seen.get(id)}. Combine the entries or separate their release series` });
+            const first = seen.get(id);
+            report({ file: history.file, line, evidence: { id, series: history.series, first: first.file }, message: `Release "${id}" was already listed at ${first.file}:${first.line}. Combine the entries or separate their release series` });
           } else {
-            seen.set(id, `${history.file}:${line}`);
+            seen.set(id, { file: history.file, line });
           }
         }
       }
@@ -310,20 +324,18 @@ export default [
     id: 'consistency/command-options',
     level: 'error',
     summary: 'Documented options match the applicable local command inventory, with a value where required and a warning for deprecated options',
-    check({ project, report, interfaceChecks }) {
+    check({ project, report, interfaceChecks, audit }) {
       if (!project.interfaces.length) return;
       for (const file of eachSource(project)) {
         const context = exampleContext(file);
-        const reported = new Set();
-        for (const item of commandLines(project.context(file), file)) {
+        for (const item of commandLines(project.context(file), file, audit)) {
           const row = checkInvocation(project.interfaces, file, item, context);
           if (!row) continue;
           interfaceChecks.push(row);
+          audit?.observe(row, item.words, file);
           if (!['invalid', 'deprecated'].includes(row.status)) continue;
           const unknown = row.reason === 'unknown-subcommand' ? item.words : undefined;
           const key = JSON.stringify([row.line, row.command, row.option, row.reason, unknown]);
-          if (reported.has(key)) continue;
-          reported.add(key);
           const detail = {
             'unknown-subcommand': `Command ${row.invocation} on this line needs a listed subcommand`,
             'other-command': `${row.option} belongs to another command. Check the subcommand`,
@@ -333,7 +345,7 @@ export default [
             'ambiguous-value': `Supply a value for ${row.option} before the next option. If the value itself starts with a dash, attach it to the long option with an equals sign`,
             'missing-value': `Supply a value for ${row.option}`,
           }[row.reason];
-          report({ file: file.path, line: row.line, level: row.status === 'deprecated' ? 'warning' : 'error',
+          report({ file: file.path, line: row.line, group: JSON.stringify([file.path, key]), evidence: row.reason === 'unknown-subcommand' ? { ...row, words: item.words } : row, level: row.status === 'deprecated' ? 'warning' : 'error',
             message: `${row.command} (${row.version}, ${row.path}): ${detail}` });
         }
       }
@@ -343,17 +355,20 @@ export default [
     id: 'consistency/commands-exist',
     level: 'error',
     summary: 'Every task the documentation runs, such as `npm run lint` or `make test`, is declared in the manifest of its runner',
-    check({ project, report, taskChecks }) {
+    check({ project, report, taskChecks, audit }) {
       for (const file of eachSource(project, 'scope')) {
         const context = project.context(file);
         const scope = file.group?.scope ?? (isNested(file) ? null : '.');
-        const reported = new Set();
-        for (const { line, words, before, moved } of commandLines(context, file)) {
+        for (const { line, words, before, moved } of commandLines(context, file, audit)) {
           const task = taskInvocation(words);
           if (!task) continue;
           const { runner, name, size } = task;
           if (before !== undefined && WORD_RUNNERS.has(runner) && !INTRODUCES_COMMAND.test(before)) continue;
-          const record = (status, reason) => taskChecks.push({ file: file.path, line, runner, scope, status, reason });
+          const record = (status, reason) => {
+            const row = { file: file.path, line, runner, scope, status, reason };
+            taskChecks.push(row);
+            audit?.observe(row, name, file);
+          };
           const declared = context.commands[runner];
           let skip;
           if (file.historical) skip = 'historical';
@@ -375,9 +390,9 @@ export default [
             continue;
           }
           record('missing', 'manifest');
-          if (reported.has(`${runner}:${name}`)) continue;
-          reported.add(`${runner}:${name}`);
           report({
+            group: JSON.stringify([file.path, runner, name]),
+            evidence: { runner, name, scope },
             file: file.path,
             line,
             message: `\`${words.slice(0, size).join(' ')}\` runs "${name}", which ${MANIFESTS[runner]}${scope === '.' ? '' : ' in ' + scope} doesn't declare`,
@@ -395,20 +410,18 @@ export default [
         if (file.historical || (isNested(file) && !file.group?.scope)) continue;
         const context = project.context(file);
         if (file.group?.version && file.group.version !== context.pkg?.version) continue;
-        const reported = new Set();
         file.doc.lines.forEach((line, index) => {
           if (file.doc.kinds[index] !== 'prose' || NOT_YET_THERE.test(line)) return;
           for (const span of inlineCodeSpans(line)) {
             if (!looksLikePath(span.text)) continue;
             const path = span.text.replace(/^\.\//, '');
             const first = path.split('/')[0];
-            if (!context.isDirectory(first) || context.exists(path) !== false || reported.has(path)) continue;
+            if (!context.isDirectory(first) || context.exists(path) !== false) continue;
             // A path relative to the folder of the file isn't a root path.
             if (!file.group?.scope && project.exists(`${file.path}/../${path}`) !== false) continue;
             // A path Git ignores holds generated or local files, which exist only after a build or a run.
             if (context.isIgnored(path.replace(/\/$/, ''), path.endsWith('/'))) continue;
-            reported.add(path);
-            report({ file: file.path, line: index + 1, message: `\`${span.text}\` doesn't exist, although \`${first}/\` does: fix the path, or remove it` });
+            report({ group: JSON.stringify([file.path, path]), file: file.path, line: index + 1, message: `\`${span.text}\` doesn't exist, although \`${first}/\` does: fix the path, or remove it` });
           }
         });
       }
@@ -443,6 +456,7 @@ export default [
             report({
               file: file.path,
               line,
+              evidence: { paragraph: key, first: first.file },
               message: `This paragraph copies ${first.file}:${first.line}: keep it in one file and link to it, so the two never diverge`,
             });
           }

@@ -107,7 +107,7 @@ export function validateConfig(config, path = 'the configuration') {
  * @param {string} root
  * @param {{rules?: Record<string, string>, options?: object, include?: string[], documents?: object[], groups?: object[], interfaces?: object[]}} [config]
  */
-export function check(root, config = {}) {
+export function check(root, config = {}, audit) {
   const { rules, options: custom, include, documents, groups, interfaces } = validateConfig(config);
   const project = loadProject(root, { include, documents, groups, interfaces });
   if (project.missingIncludes.length > 0) {
@@ -116,28 +116,35 @@ export function check(root, config = {}) {
   const options = { ...DEFAULT_OPTIONS, ...custom };
   const known = new Set(RULES.map((rule) => rule.id));
   const findings = [];
+  const selected = new Map(project.documents.map((doc) => [doc.path, doc]));
+  if (audit) audit.project = project;
   const taskChecks = [];
   const interfaceChecks = [];
 
   for (const rule of RULES) {
     const level = rules[rule.id] ?? rule.level;
     if (level === 'off') continue;
+    const shown = new Set();
     rule.check({
       project,
       options,
       taskChecks,
       interfaceChecks,
-      report({ file, line, message, level: lower }) {
-        const document = project.documents.find((candidate) => candidate.path === file);
-        // A comment in the checked file can't silence a security rule: it would hide what the rule looks for.
-        if (document && !rule.id.startsWith('security/')) {
-          const { disabled, fileWide } = document.doc;
-          if (fileWide.has(rule.id) || fileWide.has('*')) return;
-          const here = disabled.get(line);
-          if (here && (here.has(rule.id) || here.has('*'))) return;
-        }
-        // A rule can report a finding below its level, never above.
-        findings.push({ rule: rule.id, level: lower && LEVELS.indexOf(lower) > LEVELS.indexOf(level) ? lower : level, file, line, message });
+      audit,
+      report({ file, line, message, level: lower, evidence, group }) {
+        const document = selected.get(file);
+        // Keep each occurrence for comparison. An inline directive can
+        // change its presentation but cannot turn it into a correction.
+        const doc = document?.doc;
+        const here = doc?.disabled.get(line);
+        const suppressed = !!doc && !rule.id.startsWith('security/') && Boolean(
+          doc.fileWide.has(rule.id) || doc.fileWide.has('*') || here?.has(rule.id) || here?.has('*')
+        );
+        const finding = { rule: rule.id, level: lower && LEVELS.indexOf(lower) > LEVELS.indexOf(level) ? lower : level, file, line, message };
+        audit?.record(finding, document, suppressed, evidence);
+        if (suppressed || (group && shown.has(group))) return;
+        if (group) shown.add(group);
+        findings.push(finding);
       },
     });
   }
@@ -161,6 +168,11 @@ export function check(root, config = {}) {
     }
   }
 
+  if (audit) {
+    for (const finding of findings) {
+      if (finding.rule === DIRECTIVE_RULE.id) audit.record(finding, selected.get(finding.file), false);
+    }
+  }
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.rule.localeCompare(b.rule));
   const counts = Object.fromEntries(LEVELS.map((level) => [level, findings.filter((finding) => finding.level === level).length]));
   return {

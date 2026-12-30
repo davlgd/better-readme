@@ -365,7 +365,7 @@ export function parseMarkdown(source) {
   for (const item of paragraphs) item.text = plainText(item.lines.map((line) => blankComments(blankInlineCode(line))).join(' '));
 
   const anchors = new Set([...headings.map((heading) => heading.slug), ...htmlAnchors]);
-  return { lines, kinds, visible, headings, codeBlocks, links, images, paragraphs, comments, directives, anchors, disabled, fileWide, skipped, unclosedPre };
+  return { lines, kinds, visible, headings, codeBlocks, links, images, paragraphs, comments, directives, anchors, disabled, fileWide, skipped, unclosedPre, unclosedComment: comment?.line ?? null };
 }
 
 /** Returns what a reader sees of the prose lines of a document, as [number, text] pairs. */

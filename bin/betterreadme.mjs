@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Command line of Better README. Exit codes: 0 clean, 1 findings at a failing level,
-// 2 bad invocation, bad configuration, or internal error.
+// Command line of Better README. Exit codes: 0 passed, 1 threshold reached,
+// 2 invalid request, unavailable comparison or checker failure.
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
 import { localPath } from '../src/documents.mjs';
+import { compare } from '../src/compare.mjs';
 import { EDITION, checklist } from '../src/edition.mjs';
 import { check, ConfigError, DEFAULT_OPTIONS, LEVELS, loadConfig, RULES, VERSION } from '../src/engine.mjs';
 
@@ -18,6 +19,9 @@ Options:
   --format <human|json>   Output format (default: human). JSON goes to stdout only
   --fail-on <level>       Lowest level that fails the run: error, warning, or info (default: error)
   --config <file>         Configuration file (default: .betterreadme.json in the directory)
+  --base <ref>            Compare two local commits using the base policy or --config
+  --head <ref>            Use this head with --base (default: HEAD)
+  --only-new              With --base, fail on new occurrences only
   --explain               Show selection, limitations, inventories and command checks
   --draft <file>          Add a Markdown submission relative to the checked directory (repeatable)
   --list-rules            Print every checked rule with its default level, then exit;
@@ -27,7 +31,8 @@ Options:
   --version               Print the version, then exit
   -h, --help              Print this help
 
-Exit codes: 0 clean, 1 findings at a failing level, 2 bad invocation, configuration, or internal error.`;
+Exit codes: 0 passed, 1 threshold reached (new occurrences only with --only-new),
+2 invalid invocation or configuration, unavailable comparison, Git timeout or internal error.`;
 
 // Sets the exit code and lets the process end by itself, so piped output is never cut.
 class Exit extends Error {
@@ -73,6 +78,10 @@ if (values.version) {
 if (!['human', 'json'].includes(values.format)) fail(`unknown format "${values.format}": use human or json`);
 if (!LEVELS.includes(values['fail-on'])) fail(`unknown level "${values['fail-on']}": use error, warning, or info`);
 
+const comparing = values.base !== undefined;
+if (!comparing && (values.head !== undefined || values['only-new'])) fail('--head and --only-new require --base');
+if (comparing && (values.draft.length || values['list-rules'])) fail('--base cannot be used with --draft or --list-rules');
+
 if (values['list-rules']) {
   if (values.format === 'json') {
     const rules = RULES.map(({ id, level, summary }) => ({ id, level, summary }));
@@ -92,22 +101,35 @@ if (!existsSync(root) || !statSync(root).isDirectory()) fail(`"${root}" isn't a 
 
 let result;
 try {
-  const config = loadConfig(root, values.config);
-  for (const value of values.draft) {
-    const path = value.replace(/^\.\//, '');
-    if (!localPath(path) || !/\.(md|markdown)$/i.test(path)) {
-      fail(`--draft ${JSON.stringify(value)} needs a relative Markdown path with forward slashes, without dot or parent segments, .git folders, colons or control characters`);
+  if (comparing) {
+    result = compare(root, values);
+  } else {
+    const config = loadConfig(root, values.config);
+    for (const value of values.draft) {
+      const path = value.replace(/^\.\//, '');
+      if (!localPath(path) || !/\.(md|markdown)$/i.test(path)) {
+        fail(`--draft ${JSON.stringify(value)} needs a relative Markdown path with forward slashes, without dot or parent segments, .git folders, colons or control characters`);
+      }
+      config.documents.push({ kind: 'draft', path });
     }
-    config.documents.push({ kind: 'draft', path });
+    result = check(root, config);
   }
-  result = check(root, config);
 } catch (error) {
+  if (error instanceof ConfigError && comparing && values.format === 'json') {
+    const comparison = { status: 'unavailable', reason: error.message };
+    process.stdout.write(`${JSON.stringify({ version: VERSION, formatVersion: 1, comparison, failed: true }, null, 2)}\n`);
+    throw new Exit(2);
+  }
   if (error instanceof ConfigError) fail(error.message);
   throw error;
 }
 
 const failing = LEVELS.slice(0, LEVELS.indexOf(values['fail-on']) + 1);
-const failed = result.findings.some((finding) => failing.includes(finding.level));
+const onlyNew = values['only-new'];
+const failed = onlyNew
+  ? result.comparison.changes.some((change) => change.status === 'new' && failing.includes(change.level))
+  : result.findings.some((finding) => failing.includes(finding.level));
+if (comparing) result.comparison.gate = { onlyNew, failOn: values['fail-on'], failed };
 
 if (values.format === 'json') {
   process.stdout.write(`${JSON.stringify({ ...result, failed }, null, 2)}\n`);
@@ -116,7 +138,7 @@ if (values.format === 'json') {
   const paint = (code, text) => (color ? `\u001B[${code}m${text}\u001B[0m` : text);
   const colors = { error: 31, warning: 33, info: 36 };
   let current = null;
-  for (const finding of result.findings) {
+  for (const finding of comparing ? [] : result.findings) {
     if (finding.file !== current) {
       current = finding.file;
       process.stdout.write(`\n${paint(1, printable(current))}\n`);
@@ -124,7 +146,6 @@ if (values.format === 'json') {
     const position = String(finding.line).padStart(5);
     process.stdout.write(`${position}  ${paint(colors[finding.level], finding.level.padEnd(7))}  ${printable(finding.message)}  ${paint(2, finding.rule)}\n`);
   }
-  for (const path of result.unavailable) process.stdout.write(`Unavailable local source: ${printable(path)}\n`);
   for (const { group, path, reason } of result.selection.skippedPaths) {
     process.stdout.write(`Group ${group} skipped requested path ${printable(path)} (${reason})\n`);
   }
@@ -136,6 +157,38 @@ if (values.format === 'json') {
       if (!files) process.stdout.write(`Group ${name} selected no files\n`);
       if (version && status !== 'match') process.stdout.write(`Group ${name} requested version ${version}: ${status}\n`);
     }
+  }
+  for (const path of comparing ? [] : result.unavailable) process.stdout.write(`Unavailable local source: ${printable(path)}\n`);
+  if (comparing) {
+    const { base, head, changes, counts, policy, configuration, selection, limitations } = result.comparison;
+    process.stdout.write(`Compared ${base.slice(0, 12)} to ${head.slice(0, 12)} with ${policy} policy\n`);
+    if (configuration.changed) {
+      process.stdout.write(`Configuration changed (${configuration.base} to ${configuration.head}). Review the proposed policy separately.\n`);
+    }
+    for (const file of configuration.ignores) process.stdout.write(`Ignore file changed: ${printable(file)}\n`);
+    for (const { path, from, to } of selection.reclassified) process.stdout.write(`Role changed: ${printable(path)} (${from} to ${to})\n`);
+    for (const file of selection.removed) process.stdout.write(`Left selection: ${printable(file)}\n`);
+    for (const [side, files] of Object.entries(selection.unavailable)) {
+      for (const file of files) process.stdout.write(`Unavailable in ${side}: ${printable(file)}\n`);
+    }
+    for (const row of result.comparison.coverage.unread) {
+      process.stdout.write(`New unread range: ${printable(row.file)}:${row.line}-${row.end} (${row.kind})\n`);
+    }
+    for (const row of result.comparison.coverage.lost) {
+      process.stdout.write(`Lost evidence: ${printable(row.file)}:${row.line}  ${row.rule} (${row.reason})\n`);
+    }
+    for (const row of changes) {
+      if (onlyNew && !values.explain && ['existing', 'resolved'].includes(row.status) && row.reason !== 'suppression-added') continue;
+      const label = paint(colors[row.level], row.level);
+      process.stdout.write(`\n${row.status} (${row.reason})  ${label}  ${row.rule}  ${printable(row.message)}\n`);
+      for (const { file, line, suppressed, invocation } of row.locations) {
+        const position = invocation ? ` (command ${invocation})` : '';
+        process.stdout.write(`    ${printable(file)}:${line}${position}${suppressed ? ' (suppressed)' : ''}\n`);
+      }
+    }
+    process.stdout.write(`\nOccurrences: ${counts.new} new, ${counts.existing} existing, ${counts.resolved} resolved, ${counts.indeterminate} indeterminate\n`);
+    for (const limit of limitations) process.stdout.write(`${limit}\n`);
+    process.stdout.write(`Gate (${onlyNew ? 'new occurrences' : 'active findings'}, ${values['fail-on']}): ${failed ? 'failed' : 'passed'}\n`);
   }
   for (const { command, path, version, status, group } of result.interfaces) {
     if (values.explain || status !== 'available') {
