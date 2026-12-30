@@ -6,6 +6,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 
 import { ConfigError, entryAt, internalEntry, isNested } from './documents.mjs';
+import { readInterfaces } from './interfaces.mjs';
 import { readHistory } from './history.mjs';
 import { parseMarkdown } from './markdown.mjs';
 import { covers, ruleText, selectGroups, SKIPPED_DIRS } from './selection.mjs';
@@ -671,7 +672,20 @@ export function loadProject(root, options = {}) {
   const contexts = new Map([['.', { commands, lenient, pkg }]]);
   const slug = githubSlug(root, pkg);
   const byRole = (role) => [...documents.values()].filter((document) => document?.role === role);
+  // The inventory and any version sources share a bounded read budget.
+  let inventoryBytes = 0;
+  const cache = new Map();
+  const interfaces = readInterfaces(options.interfaces ?? [], (path) => {
+    if (cache.has(path)) return cache.get(path);
+    const entry = entryAt(root, path);
+    if (!entry?.isFile() || entry.size > 1024 * 1024 || inventoryBytes + entry.size > 8 * 1024 * 1024) return null;
+    inventoryBytes += entry.size;
+    const value = parseObject(readText(join(root, path)));
+    cache.set(path, value);
+    return value;
+  });
   const project = {
+    interfaces,
     root,
     selection() {
       const counts = new Map();

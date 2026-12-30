@@ -3,6 +3,10 @@
   "groups": [
     { "name": "writing", "paths": ["SKILL.md", "guide"], "scope": ".", "language": "en" }
   ],
+  "interfaces": [
+    { "command": "node bin/betterreadme.mjs", "aliases": ["betterreadme"], "format": "parseArgs", "path": "interfaces/betterreadme.json", "version": "0.6.0", "versionSource": "package.json", "complete": true },
+    { "command": "node bin/betterreadme.mjs", "aliases": ["betterreadme"], "format": "parseArgs", "path": "interfaces/betterreadme.json", "version": "0.6.0", "versionSource": "package.json", "complete": true, "group": "writing" }
+  ],
   "documents": [
     { "kind": "history", "path": "CHANGELOG.md", "versionSource": "package.json" },
     { "kind": "template", "path": "templates/issue-bug.md" },

@@ -2,10 +2,11 @@
 // names, the files a project provides, and how instruction files share their content.
 
 import { isNested } from '../documents.mjs';
+import { checkInvocation, exampleContext } from '../interfaces.mjs';
 import { logicalLines, segments } from '../shell.mjs';
 import { dirname } from 'node:path';
 
-import { inlineCodeSpans, wordCount } from '../markdown.mjs';
+import { blankInlineCode, inlineCodeSpans, wordCount } from '../markdown.mjs';
 
 const RUNNABLE = new Set(['bash', 'sh', 'shell', 'zsh', 'console', 'shell-session']);
 
@@ -94,17 +95,41 @@ function licensesNamed(text) {
 function* instructions(file) {
   const headings = new Set(file.doc.headings.map(({ line }) => line));
   const blocks = new Map(file.doc.codeBlocks.map((block) => [block.line, block]));
+  let blank = true;
+  let indented = false;
+  const listIndents = [0];
   for (const [index, raw] of file.doc.lines.entries()) {
     const line = index + 1;
-    if (headings.has(line)) yield { reset: true };
+    if (headings.has(line)) {
+      listIndents.length = 1;
+      yield { reset: true };
+    }
     const block = blocks.get(line);
     if (block && RUNNABLE.has(block.lang)) {
       for (const item of logicalLines(block)) yield { ...item, block };
     }
-    if (file.doc.kinds[index] !== 'prose') continue;
-    for (const span of inlineCodeSpans(raw)) {
+    if (!raw.trim() || file.doc.kinds[index] !== 'prose') {
+      blank = true;
+      indented = false;
+      continue;
+    }
+    // A code block needs a break before it and four spaces beyond the
+    // current list's content column. An indented paragraph can be prose.
+    const indent = /^[ \t]*/.exec(raw)[0].replaceAll('\t', '    ').length;
+    while (indent < listIndents.at(-1)) listIndents.pop();
+    indented = (blank || indented) && indent >= listIndents.at(-1) + 4;
+    blank = false;
+    if (indented) continue;
+    const marker = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/.exec(raw.trimStart());
+    if (marker) listIndents.push(indent + marker[0].length);
+    if (/^ {0,3}\[[^\]^][^\]]*\]:/.test(raw)) continue;
+    const spans = inlineCodeSpans(raw);
+    if (!spans.length) continue;
+    const hidden = [...blankInlineCode(raw).matchAll(/<!--.*?(?:-->|$)/g)];
+    for (const span of spans) {
+      if (hidden.some(({ index: start, 0: text }) => span.column > start && span.column <= start + text.length)) continue;
       for (const [position, words] of (segments(span.text.replace(/^\s*\$\s+/, '')) ?? []).entries()) {
-        yield { line, words, before: position ? undefined : raw.slice(0, span.column - 1), offset: position + 1 };
+        yield { line, words, intro: raw.slice(0, span.column - 1), before: position ? undefined : raw.slice(0, span.column - 1), offset: position + 1 };
       }
     }
   }
@@ -116,7 +141,9 @@ function* commandLines(project, file) {
   let moved = false;
   let previous;
   let cloned;
-  for (const { words, line, offset, unread, mayMove, reset, block, before } of instructions(file)) {
+  let previousLine;
+  let invocation = 0;
+  for (const { words, line, offset, unread, mayMove, reset, block, before, intro, comment } of instructions(file)) {
     if (reset) {
       moved = false;
       directories.length = 0;
@@ -132,6 +159,8 @@ function* commandLines(project, file) {
       }
       continue;
     }
+    invocation = line === previousLine ? invocation + 1 : 1;
+    previousLine = line;
     const [tool, arg] = words;
     if (tool === 'git' && arg === 'clone' && words.length >= 3) {
       // Keep the destination whole. Ignore options and simple redirections
@@ -165,7 +194,7 @@ function* commandLines(project, file) {
       moved = directories.pop() ?? true;
       cloned = null;
     }
-    yield { line, words, moved, before };
+    yield { line, words, moved, before, block, intro, comment, invocation };
   }
 }
 
@@ -274,6 +303,39 @@ export default [
         if (current.status !== 'mismatch') continue;
         const { id, line } = entries[0];
         report({ file, line, message: `First release "${id}" differs from "${current.version}" in ${current.source}. Check the entry, release order and selected manifest` });
+      }
+    },
+  },
+  {
+    id: 'consistency/command-options',
+    level: 'error',
+    summary: 'Documented options match the applicable local command inventory, with a value where required and a warning for deprecated options',
+    check({ project, report, interfaceChecks }) {
+      if (!project.interfaces.length) return;
+      for (const file of eachSource(project)) {
+        const context = exampleContext(file);
+        const reported = new Set();
+        for (const item of commandLines(project.context(file), file)) {
+          const row = checkInvocation(project.interfaces, file, item, context);
+          if (!row) continue;
+          interfaceChecks.push(row);
+          if (!['invalid', 'deprecated'].includes(row.status)) continue;
+          const unknown = row.reason === 'unknown-subcommand' ? item.words : undefined;
+          const key = JSON.stringify([row.line, row.command, row.option, row.reason, unknown]);
+          if (reported.has(key)) continue;
+          reported.add(key);
+          const detail = {
+            'unknown-subcommand': `Command ${row.invocation} on this line needs a listed subcommand`,
+            'other-command': `${row.option} belongs to another command. Check the subcommand`,
+            absent: `${row.option} is absent. Check the spelling and release`,
+            removed: `${row.option} was removed. Replace it in current instructions`,
+            deprecated: `${row.option} is deprecated. Check the current alternative`,
+            'ambiguous-value': `Supply a value for ${row.option} before the next option. If the value itself starts with a dash, attach it to the long option with an equals sign`,
+            'missing-value': `Supply a value for ${row.option}`,
+          }[row.reason];
+          report({ file: file.path, line: row.line, level: row.status === 'deprecated' ? 'warning' : 'error',
+            message: `${row.command} (${row.version}, ${row.path}): ${detail}` });
+        }
       }
     },
   },
