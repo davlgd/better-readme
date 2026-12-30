@@ -3,6 +3,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { EDITION } from './edition.mjs';
 import { loadProject } from './project.mjs';
 import content from './rules/content.mjs';
 import readme from './rules/readme.mjs';
@@ -106,6 +107,7 @@ export function check(root, config = {}) {
   const options = { ...DEFAULT_OPTIONS, ...custom };
   const known = new Set(RULES.map((rule) => rule.id));
   const findings = [];
+  const taskChecks = [];
 
   for (const rule of RULES) {
     const level = rules[rule.id] ?? rule.level;
@@ -113,6 +115,7 @@ export function check(root, config = {}) {
     rule.check({
       project,
       options,
+      taskChecks,
       report({ file, line, message, level: lower }) {
         const document = project.documents.find((candidate) => candidate.path === file);
         // A comment in the checked file can't silence a security rule: it would hide what the rule looks for.
@@ -151,8 +154,11 @@ export function check(root, config = {}) {
   const counts = Object.fromEntries(LEVELS.map((level) => [level, findings.filter((finding) => finding.level === level).length]));
   return {
     version: VERSION,
+    formatVersion: 1,
+    review: { edition: EDITION, scope: 'readme', file: project.readme?.path ?? null, status: 'unassessed' },
     root: project.root,
     files: project.documents.map((document) => document.path),
+    taskChecks,
     findings,
     counts,
   };

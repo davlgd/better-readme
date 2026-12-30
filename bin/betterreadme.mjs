@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
+import { EDITION, checklist } from '../src/edition.mjs';
 import { check, ConfigError, DEFAULT_OPTIONS, LEVELS, loadConfig, RULES, VERSION } from '../src/engine.mjs';
 
 const HELP = `Usage: betterreadme [options] [directory]
@@ -17,7 +18,9 @@ Options:
   --fail-on <level>       Lowest level that fails the run: error, warning, or info (default: error)
   --config <file>         Configuration file (default: .betterreadme.json in the directory)
   --list-rules            Print every checked rule with its default level, then exit;
-                          with --format json, the reviewed rules too
+                          with --format json, include reviews, options and the checklist
+  --edition <version>     Select the README checklist (default: ${EDITION})
+                          View it with --list-rules --format json
   --version               Print the version, then exit
   -h, --help              Print this help
 
@@ -47,6 +50,7 @@ try {
       'fail-on': { type: 'string', default: 'error' },
       config: { type: 'string' },
       'list-rules': { type: 'boolean', default: false },
+      edition: { type: 'string', default: EDITION },
       version: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -60,6 +64,7 @@ if (values.help) {
   process.stdout.write(`${HELP}\n`);
   throw new Exit(0);
 }
+if (values.edition !== EDITION) fail(`unknown edition "${values.edition}": use ${EDITION}`);
 if (values.version) {
   process.stdout.write(`${VERSION}\n`);
   throw new Exit(0);
@@ -73,7 +78,7 @@ if (values['list-rules']) {
     // The reviewed rules live in RULES.md, as rows of three cells: identifier, question, evidence.
     const catalog = readFileSync(new URL('../RULES.md', import.meta.url), 'utf8');
     const reviewed = [...catalog.matchAll(/^\| `(review\/[\w-]+)` \| (.+?) \| (.+?) \|$/gm)].map(([, id, question, evidence]) => ({ id, question, evidence }));
-    process.stdout.write(`${JSON.stringify({ rules, reviewed, options: DEFAULT_OPTIONS }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ rules, reviewed, options: DEFAULT_OPTIONS, checklist: checklist() }, null, 2)}\n`);
   } else {
     for (const rule of RULES) process.stdout.write(`${rule.id.padEnd(30)} ${rule.level.padEnd(8)} ${rule.summary}\n`);
   }

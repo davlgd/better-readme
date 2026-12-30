@@ -26,7 +26,7 @@ The definition holds an identifier, a default level, a one-line summary, and a `
 - `content.mjs`: any document
 - `repository.mjs`: the documents and the repository together
 
-A rule receives the model of the repository that [`src/project.mjs`](./src/project.mjs) builds, the options, and a `report` function. Read a neighboring rule for the details.
+A rule receives the model of the repository that [`src/project.mjs`](./src/project.mjs) builds, the options, and a `report` function. The task rule also uses `taskChecks` to record recognized tasks and skipped cases. Read a neighboring rule for the details.
 
 The row repeats the identifier, the level, and the summary of the code, word for word.
 
@@ -53,10 +53,13 @@ Run the tests:
 npm test
 ```
 
-They also verify two documents:
+The tests cover the published documents too.
 
 - `RULES.md` lists every rule as the code defines it
 - The README gives the right number of rules
+- The edition checklist, review statement and badge agree on the edition
+
+Keep each published edition fixed. To change its requirements or their meaning, add a new edition and preserve the old files and tests.
 
 Then run the checker on the repository itself, which follows its own rules:
 
@@ -89,6 +92,10 @@ Ask the maintainer before you:
 - Change the default level of an existing rule
 - Remove a rule
 - Add a dependency
+
+## Release a new edition
+
+When an edition first ships, tag the merged revision with the exact edition number, such as `0.2.0`, without a prefix. Publish the tag with the release and follow the link from the copied statement to verify it. Keep the digest table for past editions and select only the active one in the self-check. Later checker releases keep the existing edition tag.
 
 ## Contributions made with AI tools
 
