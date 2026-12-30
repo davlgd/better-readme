@@ -540,3 +540,57 @@ test('the published help lists exactly the long and short names of the bundled d
   const actual = [...section.matchAll(/^  (?:-(\w), )?--([\w-]+)\b/gm)].map(([, short, name]) => [name, short]);
   assert.deepEqual(actual.sort(), Object.entries(options).map(([name, option]) => [name, option.short]).sort());
 });
+
+test('retired syntax and negative headings leave troubleshooting instructions active', (t) => {
+  const cases = ['This option is no longer supported:', 'This syntax is not supported:', 'This flag was removed in an earlier release:',
+    'The UI is not available, run:', 'To remove obsolete files, run:', 'Never commit your token.',
+    'Windows is not supported.', 'The server is not available.', 'The graphical viewer was removed.'];
+  const body = cases.map((intro) => intro + '\n\n' + block('ferry send --wrong')).join('\n');
+  const result = fixture(t, body + '\nYou no longer need to run `ferry send --wrong`.\n\n'
+    + 'Don’t forget to run `ferry send --wrong`.\n\nDo not hesitate to try `ferry send --wrong`.\n\n'
+    + "### Don't\n\n" + block('ferry send --wrong') + '\n### Don’t do this\n\n' + block('ferry send --wrong')
+    + '\n### Do\n\n' + block('ferry send --wrong'))();
+  assert.deepEqual(reasons(result), [...Array(3).fill('counterexample'), ...Array(6).fill('absent'),
+    'counterexample', 'absent', 'absent', 'counterexample', 'counterexample', 'absent']);
+});
+
+test('a blank line preserves a caution until an example or another comment', (t) => {
+  const result = fixture(t, block('# Do not run this:\n\nferry send --bad\n# Do not run this:\n\n# Try this instead\nferry send --bad'))();
+  assert.deepEqual(reasons(result), ['counterexample', 'absent']);
+});
+
+test('French inline recommendations after a warning are checked', (t) => {
+  const result = fixture(t, 'Utilisez `ferry send --wrong`.\n\nN’utilisez pas `ferry send --wrong`, utilisez `ferry send --watch`.\n')();
+  assert.deepEqual(reasons(result), ['absent', 'counterexample', 'inventory']);
+});
+
+test('the partial help example and its binding agree on coverage', (t) => {
+  const guide = readFileSync(new URL('../guide/commands.md', import.meta.url), 'utf8');
+  const [, config, snapshot] = [...guide.matchAll(/```json\r?\n([\s\S]*?)\r?\n```/g)].map((match) => JSON.parse(match[1]));
+  const binding = { ...config.interfaces[0], format: 'help' };
+  const run = fixture(t, block('ferry send --absent\nferry send --quiet'), { [binding.path]: snapshot });
+  assert.equal(binding.complete, true);
+  assert.equal(snapshot.complete, false);
+  assert.deepEqual(reasons(run([binding])), ['invalid-inventory', 'invalid-inventory']);
+  assert.deepEqual(reasons(run([{ ...binding, complete: false }])), ['partial-inventory', 'deprecated']);
+});
+
+test('a negative introduction can refer to the next example without a command verb', (t) => {
+  const intros = ['Avoid this:', 'Avoid the following:', 'Don’t do the following:', 'This is wrong:', 'Wrong way:',
+    'This will not work:', "This won't work:", 'Never do that.', 'Avoid these', '### What to avoid'];
+  const body = intros.map((intro) => intro + '\n\n' + block('ferry send --wrong')).join('\n');
+  assert.deepEqual(reasons(fixture(t, body)()), Array(intros.length).fill('counterexample'));
+});
+
+test('problem headings leave the commands in a troubleshooting section active', (t) => {
+  const headers = ['### Cannot run the tests', "### I can't use the CLI", "### The tests won't run", '### Could not run the suite'];
+  const prose = ['The UI is not available on this system, run:', 'Once the old files were removed from disk, run:'];
+  const body = [...prose, ...headers].map((line) => line + '\n\n' + block('ferry send --wrong')).join('\n');
+  assert.deepEqual(reasons(fixture(t, body)()), Array(6).fill('absent'));
+});
+
+test('negative labels mark the following block without affecting unrelated instructions', (t) => {
+  const body = ['Bad:', 'Old:', 'Wrong:', 'Incorrect:', 'Remove old files:']
+    .map((label) => label + '\n\n' + block('ferry send --wrong')).join('\n');
+  assert.deepEqual(reasons(fixture(t, body)()), [...Array(4).fill('counterexample'), 'absent']);
+});

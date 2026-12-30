@@ -112,16 +112,35 @@ export function readInterfaces(entries, read) {
 const NEGATIVE = /\b(?:never|(?:do|must|should|can|may|would|could|will|shall)\s+not|(?:do|must|should|would|could|wo|ca)n['’]t|cannot|avoid|wrong|incorrect|invalid|obsolete|deprecated|counterexamples?|expected failure|previously|instead of|formerly|bad example|old (?:command|example|usage))\b/i;
 const NEGATIVE_FR = /(?:\b(?:ne\s+(?:(?:lancez|exécutez|utilisez|faites)\s+)?pas|n['’](?:utilisez|exécutez)\s+pas|jamais)|à éviter)\b/i;
 // "If this does not work, run ..." introduces a recommendation.
-const FAILURE = /\b(?:does\s+not|doesn['’]t|no\s+longer)\s+works?\b(?!\s*,)/i;
+const FAILURE = /\b(?:(?:does|will)\s+not|(?:does|wo)n['’]t|no\s+longer)\s+works?\b(?!\s*,)/i;
+const RETIRED = /\b(?:(?:(?:is|are)\s+(?:not|no\s+longer)|(?:is|are)n['’]t)\s+(?:supported|available|valid|accepted)|(?:was|were|been)\s+removed|no\s+longer\s+need\s+to)\b(?!\s*,)/i;
+const ACTION = /\b(?:run|execute|invoke|type|try|use|copy|call|paste|enter|do this|commands?|examples?|options?|syntax|flags?|usage)\b/i;
 function rejected(text, heading = false) {
   // Judge the instruction, not the condition or purpose that introduces it.
   const clause = text.replace(/^\s*(?:#\s*|[-*+]\s+|\d+[.)]\s+)?/, '')
-    .replace(/^(?:if|when|to avoid)\s+[^,]+,\s*/i, '');
+    .replace(/^(?:if|when|to)\s+[^,]+,\s*/i, '')
+    .replace(/\b(?:do not|don['’]t)\s+(?:forget|hesitate)\s+to\s+/i, '');
   if (/^to avoid\s/i.test(clause)) return false;
+  // The symptom in a troubleshooting heading does not make all of the
+  // fixes in its section counterexamples.
+  if (heading && /\b(?:cannot|(?:can|could|will)\s+not|(?:ca|could|wo)n['’]t)\b/i.test(clause)
+      && !/\b(?:examples?|commands?|options?|syntax|flags?|usage)\b/i.test(clause)) return false;
+  const comma = clause.lastIndexOf(',');
+  if (comma >= 0 && /^(?:(?:then|instead|but|please|now)\s+)*(?:run|use|execute|invoke|type|try|lancez|exécutez|utilisez)\b/i.test(clause.slice(comma + 1).trimStart())
+      && (RETIRED.test(clause.slice(0, comma)) || FAILURE.test(clause.slice(0, comma)))) return false;
   if (NEGATIVE_FR.test(clause) || FAILURE.test(clause)) return true;
-  if (heading && !/^(?:incorrect|invalid|wrong|obsolete|deprecated|avoid)\s*[:.!]?$/i.test(clause)
-      && !/\b(?:examples?|commands?|usage|syntax|flags?|options?|counterexamples?|never|do not|avoid|expected failure|instead of)\b/i.test(clause)) return false;
-  return NEGATIVE.test(clause);
+  // A platform or service can be unavailable while the example still applies.
+  const refersToExample = clause.endsWith(':') || ACTION.test(clause) || /^(?:this|that|these|those|it)\b|`/i.test(clause);
+  if (RETIRED.test(clause) && refersToExample) return true;
+  if (/^(?:old|bad)\s*:/i.test(clause)) return true;
+  if (!NEGATIVE.test(clause)) return false;
+  if (clause.endsWith(':') || /^(?:what|things)\s+to\s+avoid\b/i.test(clause)) return true;
+  if (/^(?:avoid|never|do not|don['’]t)(?:\s+(?:do|doing))?\s+(?:this|these|that|the following)\s*[.!]?$/i.test(clause)) return true;
+  if (/^(?:(?:this|that|the following)\s+is\s+)?(?:incorrect|invalid|wrong|obsolete|deprecated)(?:\s+way)?\s*[.!]?$/i.test(clause)) return true;
+  if (ACTION.test(clause) || /\b(?:counterexamples?|expected failure|instead of)\b/i.test(clause)) return true;
+  if (/^(?:avoid|never|do not|don['’]t)\s*[.!]?$/i.test(clause)) return true;
+  // A reminder such as "Never commit your token" is unrelated to the next example.
+  return false;
 }
 
 export function exampleContext(file) {
@@ -169,16 +188,22 @@ export function exampleContext(file) {
   const warnings = new Set();
   for (const block of file.doc.codeBlocks) {
     let note = '';
+    let gap = false;
     for (const [index, raw] of block.content.entries()) {
+      if (!raw.trim()) {
+        gap = true;
+        continue;
+      }
       if (/^\s*\$\s+/.test(raw)) transcripts.add(block);
       const comment = /^\s*(?:\$\s+)?#+\s*/.exec(raw);
       if (comment) {
         const part = instructionText(raw.slice(comment[0].length)).trim();
-        note = part ? phrase(note + ' ' + part).slice(-512) : '';
+        note = part ? phrase((gap ? '' : note) + ' ' + part).slice(-512) : '';
       } else {
         if (note && rejected(note)) warnings.add(block.line + index + 1);
         note = '';
       }
+      gap = false;
     }
   }
   return ({ line, block, intro, comment }) => {
@@ -189,7 +214,7 @@ export function exampleContext(file) {
       return hints.has(block.line) ? 'counterexample' : undefined;
     }
     const instruction = phrase((prefixes.get(line) ?? '') + instructionText(intro));
-    if (!/\b(?:run|execute|invoke|type|use|try|lancez|exécutez)\s*:?\s*$/i.test(instruction)) return 'inline-mention';
+    if (!/\b(?:run|execute|invoke|type|use|try|(?:lancez|exécutez|utilisez)(?:\s+pas)?)\s*:?\s*$/i.test(instruction)) return 'inline-mention';
     if (rejected(instruction)) return 'counterexample';
     return hints.has(line) ? 'counterexample' : undefined;
   };

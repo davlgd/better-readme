@@ -202,7 +202,7 @@ Declared and missing tasks cite `manifest`. For a skipped task, look up its reas
 | `historical` | An older example can refer to a past manifest. |
 | `version-unverified` | The package in scope cannot confirm the group version. |
 
-**Command options.** An example for one command can use an option that belongs to another. Only a complete, applicable [local inventory](./guide/commands.md) can prove absence. A declared removal or deprecation supplies direct evidence. A value check covers presence only. Read `interfaceChecks` for skipped cases. Confirm behavior in the project's tests.
+**Command options.** An example for one command can use an option that belongs to another. Only a complete, applicable [local inventory](./guide/commands.md) can prove absence. A declared removal or deprecation supplies direct evidence. A value check covers presence only. Read `interfaceChecks` for skipped cases. Some negative introductions mark counterexamples, but wording alone can be ambiguous. Confirm behavior in the project's tests.
 
 **Historical examples.** A `history` or `archive` skips current task, command option and inline path checks because its instructions can refer to an earlier revision. Other document rules still apply, including links, security, structure, code blocks, style and duplication.
 

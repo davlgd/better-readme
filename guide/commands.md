@@ -50,6 +50,8 @@ Add an entry to [the configuration](../README.md#configuration).
 
 Use the entire command name, including any subcommand. Give each alias its full spelling. The longest matching prefix wins. Register each command separately. A parent inventory does not supply the options of its children.
 
+Commands and aliases use up to 200 characters and a single space between words. After an optional `./`, each word starts with an ASCII letter, digit or underscore. The rest can also include dots, plus signs, hyphens and slashes between path components. Option words and package names starting with `@` cannot be part of the command prefix.
+
 ```sh
 ferry send -f report.txt --quiet
 ```
@@ -69,6 +71,7 @@ Here is a partial help snapshot for the same command.
 {
   "command": "ferry send",
   "runnable": true,
+  "complete": false,
   "commands": [],
   "options": [
     { "flags": ["-f", "--file"], "type": "string", "deprecated": null },
@@ -77,7 +80,7 @@ Here is a partial help snapshot for the same command.
 }
 ```
 
-Change the format to `help`, set the path to this snapshot and leave `complete` false. The checker can warn about a deprecated flag even with partial data. A group of commands can set `runnable` to false and list children as objects with a `name`.
+Change the format to `help`, set the path to this snapshot and change `complete` from true to false in the binding. The checker can warn about a deprecated flag even with partial data. A group of commands can set `runnable` to false and list children as objects with a `name`.
 
 A help snapshot can also carry `description`, `usage`, `examples`, `arguments`, `version`, `features` and `complete`. The optional `status` of a command, child or option can be `stable` or `beta`. A child can also carry `description` and `hasCommands`.
 
@@ -112,7 +115,7 @@ The default report names unusable inventories. In CI, check that each required `
 
 The scanner reads supported shell blocks, transcripts with dollar prompts and explicit inline instructions. It handles simple chains, continuations, short names, long names and attached long values. A double dash in option position ends option parsing. With `parseArgs`, attach a negative value to a long name using an equals sign. It skips common counterexamples, dynamic arguments, archives and ambiguous forms such as bundled short options.
 
-Coverage starts at a recognized command prefix. A typo in the executable, a document group without its own binding, unsupported shell syntax or a missing child inventory can leave commands unchecked. The first conclusive error can hide later errors in the same example. Check again after a correction. For intentional failures, use a text block and explain the expected diagnostic.
+Coverage starts at a recognized command prefix. A typo in the executable, a document group without its own binding, unsupported shell syntax or a missing child inventory can leave commands unchecked. The first conclusive error can hide later errors in the same example. Check again after a correction. The scanner recognizes some negative introductions in English and French. Unusual wording can still lead to an incorrect result. For intentional failures, use a text block and explain the expected diagnostic.
 
 A wrapper might forward options to a different program after an operand. For example, in `ferry exec list --all` the inner command may own `--all`. A help snapshot cannot prove the scope of a forwarded option. Review wrappers manually even when the name also exists in the outer inventory. A strict argument definition continues to parse options after accepted positional arguments.
 

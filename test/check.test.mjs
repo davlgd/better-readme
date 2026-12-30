@@ -265,6 +265,7 @@ for (const [rule, files] of CASES) {
 
 // Each case is correct documentation that a rule used to report, or could report by mistake.
 const ACCEPTED = [
+  ['a command marked as retired', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING + '\nThis syntax is no longer supported:\n\n```sh\ntidepool sync --gone\n```\n' }],
   ['an option named in prose', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING + '\nUse `tidepool sync --file` to choose the document.\n' }],
   ['a documented short option with its value', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'tidepool sync -f ./file') }],
   ['a task of a locally scoped guide', { 'client/help.md': 'Run `npm run dev`.\n', 'client/package.json': '{"scripts":{"dev":"run"}}', '.betterreadme.json': '{"groups":[{"name":"client","paths":["client/help.md"],"scope":"client"}]}' }],
