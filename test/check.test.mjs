@@ -96,6 +96,38 @@ test('a repository that follows the rules has no finding', () => {
 
 // Each case changes the clean repository so that one rule, and no other, reports it.
 const CASES = [
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'for i in 1 2; do npm run missing; done') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + '\nFirst, `npm ci && make missing`.\n', Makefile: 'build:\n' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'git clone https://example.org/copy.git\ncd ./copy\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'git clone https://example.org/name.git work/copy\ncd work/copy\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd docs\n```\n\n## Run the suite\n\n```bash\nnpm run missing'), 'docs/index.md': '' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd ~/projects\ngit clone https://example.org/tidepool.git\ncd tidepool\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + '\nNo need to `cd` anywhere. Run `npm run missing`.\n' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + '\nThe `popd` builtin is optional. Run `npm run missing`.\n' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'time npm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd ~/projects\ngit clone https://example.org/tidepool.git app\ncd app\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'pushd web\npopd\nnpm run missing'), 'web/package.json': '{}' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'grep key <<< "$CONFIG"\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd . && npm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'pushd docs\npopd\nnpm run missing'), 'docs/index.md': '' }],
+  ['consistency/commands-exist', { 'README.md': README.replace('bash\nnpm install --global tidepool', 'console\n$ npm run \\\n> missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm test', 'bun run test'), 'test/index.js': '', 'package.json': '{"scripts":{"lint":"run"}}' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm test', 'deno task test'), 'test/index.js': '', 'deno.json': '{}', 'package.json': '{"scripts":{"lint":"run"}}' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'composer run lint'), 'composer.json': '{}' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'task lint'), 'Taskfile.yml': 'tasks:\n  build:\n    cmds: []\n' }],
+  ['consistency/commands-exist', { 'test/index.js': '', 'package.json': '{"scripts":{"lint":"run"}}' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'FILES=()\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'pnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'yarn run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'npm run-script missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'just missing'), justfile: 'build:\n    echo ok\n' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'git clone https://example.org/tool.git work --depth 1\ncd work\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'git clone https://example.org/tool.git 2>/dev/null\ncd tool\nnpm run missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + '\nRun `$ npm run missing` first.\n' }],
+  ['content/no-placeholder', { 'README.md': README + '\nDescribe the reader, the task and one important limit in two sentences.\n' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'npm run \\\n  missing') }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'echo "unused && npm run ignored" && npm run gone') }],
+  ['consistency/commands-exist', { 'README.md': README.replace('npm install --global tidepool', 'make missing'), GNUmakefile: 'build:\n' }],
   ['readme/exists', { 'README.md': null }],
   ['readme/title', { 'README.md': README.replace('# Tidepool', '## Tidepool') }],
   ['readme/title', { 'README.md': README.replace('## License', '# License') }],
@@ -221,6 +253,43 @@ for (const [rule, files] of CASES) {
 
 // Each case is correct documentation that a rule used to report, or could report by mistake.
 const ACCEPTED = [
+  ['a conditional directory change', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'if [ -d web ]; then cd web; fi\nnpm run dev'), 'web/package.json': '{}' }],
+  ['a grouped directory change', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', '{ cd web; npm run dev; }'), 'web/package.json': '{}' }],
+  ['a loop over subprojects', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'for d in api web; do cd "$d"; npm run build; done') }],
+  ['a stack change in the unread part of a block', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'pushd docs\n```\n\n```bash\ncat <<EOF\nexample\nEOF\npushd web\n```\n\n```bash\npopd\nnpm run serve'), 'docs/index.md': '' }],
+  ['a task of a nested project', { 'web/AGENTS.md': 'Run `npm run dev` first.\n' }],
+  ['an extensionless file', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'bun run cli'), cli: '' }],
+  ['make can target an existing path', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'make src'), Makefile: 'build:\n' }],
+  ['a task of a generated folder on the first line', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'generate app && cd app && npm run dev') }],
+  ['an unrelated clone in a subfolder', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd examples\ngit clone https://example.org/other.git\ncd other\nnpm run dev'), 'examples/demo.md': '' }],
+  ['another repository cloned under the project name', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd examples\ngit clone https://example.org/other.git tidepool\ncd tidepool\nnpm run dev'), 'examples/demo.md': '' }],
+  ['a subfolder of a clone across blocks', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'git clone https://example.org/tidepool.git\n```\n\n```sh\ncd tidepool/web\nnpm run dev') }],
+  ['a number after just', { 'CONTRIBUTING.md': CONTRIBUTING + '\nGet started with `just 2 commands`.\n', justfile: 'test:\n    npm test\n' }],
+  ['a nested package named like the project', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd packages\ncd tidepool\nnpm run dev'), 'packages/tidepool/package.json': '{"scripts":{"dev":"run"}}' }],
+  ['a root subfolder named like the project', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd tidepool\nnpm run dev'), 'tidepool/package.json': '{"scripts":{"dev":"run"}}' }],
+  ['a clone destination consumed before entering a package', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'git clone https://example.org/tidepool.git\ncd tidepool\ncd packages\ncd tidepool\nnpm run dev'), 'packages/tidepool/package.json': '{}' }],
+  ['a generated script', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'bun run cli.js') }],
+  ['inline instructions following a directory change', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint\nnpm test', 'cd web\n```\n\nThen run `npm run dev`.\n\n```bash\nnpm test'), 'web/package.json': '{"scripts":{"dev":"run"}}' }],
+  ['a function body', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'dev() { cd web; npm run dev; }'), 'web/package.json': '{}' }],
+  ['a named function', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'function dev { cd web; npm run dev; }'), 'web/package.json': '{}' }],
+  ['a case statement', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'case $1 in web) cd web; npm run dev;; esac'), 'web/package.json': '{}' }],
+  ['a parenthesized case pattern', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'case $1 in (web) cd web; npm run dev;; esac'), 'web/package.json': '{}' }],
+  ['a spaced function declaration', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'dev () { cd web; npm run dev; }'), 'web/package.json': '{}' }],
+  ['a private license with a malformed task map', { LICENSE: null, 'SECURITY.md': null, 'package.json': '{"license":"UNLICENSED","scripts":null}', 'README.md': README.replace(/\n## License[\s\S]*$/, '\n## License\n\nTidepool is proprietary. All rights reserved.\n') }],
+  ['an isolated case arm', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'web) cd web; npm run dev ;;'), 'web/package.json': '{}' }],
+  ['a nested directory stack', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'pushd docs\npushd web\npopd\nnpm run serve'), 'docs/index.md': '' }],
+  ['a directory change before a substitution', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd web && export KEY=$(cat .key)\nnpm run dev'), 'web/index.md': '' }],
+  ['a directory change after a substitution', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'export V=$(git describe) && cd web\nnpm run dev'), 'web/index.md': '' }],
+  ['a directory change after backticks', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'V=`git describe` && cd web\nnpm run dev'), 'web/index.md': '' }],
+  ['a substitution before a continued argument', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'container run -v $(pwd):/app image \\\n  npm run in-image') }],
+  ['a here-document in a substitution', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'BODY=$(cat <<END\nnpm run gone\nEND\n)') }],
+  ['a directory change after a here-document', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cat > .env <<EOF\nPORT=3\nEOF\ncd docs\n```\n\n```bash\nnpm run serve'), 'docs/index.md': '' }],
+  ['a directory change after a multiline string', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'echo "start\nend" && cd docs\n```\n\n```bash\nnpm run serve'), 'docs/index.md': '' }],
+  ['competing build files', { 'README.md': README.replace('npm install --global tidepool', 'make package'), Makefile: 'build:\n', GNUmakefile: 'package:\n' }],
+  ['quoted tasks', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'echo "npm run retired ; npm run missing"') }],
+  ['a task shown in output', { 'README.md': README.replace('bash\nnpm install --global tidepool', 'console\n$ npm test\nnpm run missing') }],
+  ['a task given as input', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cat <<END\nnpm run gone\nEND') }],
+  ['a file run by its name', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'bun run cli.js'), 'cli.js': '' }],
   ['Persian text and emoji sequences use zero-width characters', { 'README.md': README.replace('## Installation', 'می‌خواهم \u{1F468}‍\u{1F469}‍\u{1F467}\n\n## Installation') }],
   ['a description written without spaces', { 'README.md': README.replace(/^Tidepool is.*$/m, 'Tidepoolはローカルフォルダーを同期するツールです。') }],
   ['a license declared as a table in pyproject.toml', { 'pyproject.toml': '[tool.ruff]\nline-length = 100\n\n[metadata]\nlicense = {text = "MIT License"}\n' }],
@@ -474,4 +543,115 @@ test('the README gives the current number of rules', () => {
   const reviewed = readFileSync(join(ROOT, 'RULES.md'), 'utf8').match(/^\| `review\//gm).length;
   assert.match(readme, new RegExp(`\\b${RULES.length} rules a script checks`));
   assert.match(readme, new RegExp(`\\b${reviewed} rules to review`));
+});
+
+test('quoted arguments and comments cannot change the directory or start a here-document', () => {
+  const commands = 'echo "please && cd docs"\nnpm run missing # && cd docs\nnpm test # <<EOF\nCI=true npm run gone';
+  const results = findings({ 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', commands), 'docs/index.md': '' });
+  assert.deepEqual(results.map((item) => item.line), [7, 9]);
+  assert.match(results[1].message, /gone/);
+});
+
+test('a quoted paragraph is not a sequence of instructions', () => {
+  assert.deepEqual(findings({ 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'echo "start\nnpm run missing\nend"') }), []);
+});
+
+test('task evidence separates missing, declared and skipped occurrences without copying arguments', () => {
+  const commands = ['npm run lint', 'npm run missing', 'npm run missing', 'make build',
+    'npm run hidden --if-present', 'npm run $TASK', 'just lint', 'cd ./src', 'npm run lint'];
+  const root = repository({ ...CLEAN, Makefile: 'test:\n', GNUmakefile: 'build:\n',
+    'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint\nnpm test', commands.join('\n')) });
+  const result = check(root);
+  assert.deepEqual(result.taskChecks.map(({ line, status, reason }) => [line, status, reason]), [
+    [6, 'declared', 'manifest'], [7, 'missing', 'manifest'], [8, 'missing', 'manifest'],
+    [9, 'skipped', 'incomplete-manifest'], [10, 'skipped', 'selection-or-optional'],
+    [11, 'skipped', 'unsupported-argument'], [12, 'skipped', 'no-manifest'], [14, 'skipped', 'changed-directory'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(result.taskChecks), /hidden|\$TASK/);
+  assert.equal(result.findings.filter(({ rule }) => rule === 'consistency/commands-exist').length, 1);
+  assert.deepEqual(check(root, { rules: { 'consistency/commands-exist': 'off' } }).taskChecks, []);
+});
+
+test('a command after a continued separator points to its physical line', () => {
+  const commands = 'npm ci && \\\n  CI=true npm run missing && \\\n  npm run \\\n    other';
+  const report = check(repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', commands) }));
+  assert.equal(report.formatVersion, 1);
+  assert.deepEqual(report.findings.map(({ line }) => line), [7, 8]);
+  assert.deepEqual(report.taskChecks.map(({ line }) => line), [7, 8, 10]);
+});
+
+test('missing evidence distinguishes malformed manifests, file runners and nested tasks', () => {
+  const root = repository({ ...CLEAN, 'package.json': '{', 'composer.json': '[]', 'deno.jsonc': '{ // example\n}',
+    'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'deno task lint\ncomposer run lint'),
+    'web/AGENTS.md': 'Run `npm test`.\n' });
+  assert.deepEqual(check(root).taskChecks.map(({ reason }) => reason),
+    ['incomplete-manifest', 'incomplete-manifest', 'incomplete-manifest', 'nested-instructions']);
+  const other = repository({ ...CLEAN, cli: '', 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'bun run cli') });
+  assert.equal(check(other).taskChecks[0].reason, 'possible-file');
+});
+
+test('all prompts in the minimal outline are detected after the title changes', () => {
+  const outline = readFileSync(join(ROOT, 'templates/minimal-readme.md'), 'utf8');
+  const found = findings({ 'README.md': outline.replace('Project name', 'Sample') });
+  assert.deepEqual(found.filter(({ rule }) => rule === 'content/no-placeholder').map(({ line }) => line), [3, 7, 11]);
+});
+
+test('a malformed task list leaves the other manifest evidence intact', () => {
+  for (const scripts of [null, [], 'invalid']) {
+    const result = check(repository({ ...CLEAN, 'package.json': JSON.stringify({ ...PACKAGE, scripts, license: 'ISC' }),
+      'deno.json': '{}', 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'deno task lint') }));
+    assert.ok(result.findings.some(({ rule }) => rule === 'consistency/license-matches'));
+    assert.deepEqual(result.taskChecks.map(({ reason }) => reason), ['incomplete-manifest', 'incomplete-manifest']);
+  }
+});
+
+test('literal command scans stop at length and continuation bounds', () => {
+  for (const command of ['npm run missing ' + 'x'.repeat(20000), 'npm run ' + '\\\n'.repeat(101) + 'missing']) {
+    const result = check(repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', command) }));
+    assert.deepEqual(result.taskChecks, []);
+  }
+});
+
+test('inline tasks and blocks share directory context until a heading', () => {
+  const extra = '\n## Client\n\n```bash\ncd web\n```\n\nRun `npm run dev`.\n\n## Server\n\nRun `npm run missing`.\n';
+  const root = repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING + extra, 'web/package.json': '{}' });
+  const result = check(root);
+  assert.deepEqual(result.taskChecks.slice(-2).map(({ reason }) => reason), ['changed-directory', 'manifest']);
+  assert.deepEqual(result.findings.map(({ line }) => line), [result.taskChecks.at(-1).line]);
+});
+
+test('inline suppression leaves task evidence available', () => {
+  const root = repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'npm run missing')
+    + '\n<!-- betterreadme-disable-file consistency/commands-exist -->\n' });
+  const result = check(root);
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.taskChecks.filter(({ status }) => status === 'missing').length, 1);
+});
+
+test('long clone addresses and directory words finish in bounded time', () => {
+  const commands = (`git clone ${'@'.repeat(19000)}\ncd ${'/'.repeat(19000)}x\n`).repeat(10);
+  const root = repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', commands) });
+  const result = spawnSync(process.execPath, [CLI, '--format', 'json', root], { timeout: 5000, encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.ok(JSON.parse(result.stdout).taskChecks.some(({ reason }) => reason === 'changed-directory'));
+});
+
+test('shell transcripts discard output before parsing quotes, including in bash', () => {
+  const commands = "$ npm test\nnpm run hidden\nthis isn't a command\n$ npm run gone";
+  const root = repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint\nnpm test', commands) });
+  assert.deepEqual(check(root).taskChecks.map(({ line, status }) => [line, status]), [[6, 'declared'], [9, 'missing']]);
+});
+
+test('shell keywords leave literal tasks visible and quotes preserve backslashes', () => {
+  const commands = ['! npm run first', 'if false; then :; elif npm run second; then :; fi',
+    'while npm run third; do :; done', 'until npm run fourth; do :; done', 'npm run "some\\task"'];
+  const root = repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint\nnpm test', commands.join('\n')) });
+  assert.deepEqual(check(root).taskChecks.map(({ reason }) => reason), ['manifest', 'manifest', 'manifest', 'manifest', 'unsupported-argument']);
+});
+
+test('imports keep missing target evidence incomplete', () => {
+  const root = repository({ ...CLEAN, Makefile: 'include local.mk\n', justfile: 'import "local.just"\n',
+    'Taskfile.yml': 'includes:\n  web: ./web\n',
+    'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint\nnpm test', 'make test\njust test\ntask web:test') });
+  assert.deepEqual(check(root).taskChecks.map(({ reason }) => reason), Array(3).fill('incomplete-manifest'));
 });
