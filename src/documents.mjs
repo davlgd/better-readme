@@ -6,7 +6,10 @@ export class ConfigError extends Error {}
 
 /** Tells whether an instruction file belongs to a subfolder, where commands run against another manifest. */
 export function isNested(file) {
-  return file.role === 'agent' && !file.rootRule && /^[^.][^/]*\//.test(file.path) && !/(^|\/)SKILL\.md$/.test(file.path);
+  if (file.role !== 'agent' || file.rootRule || !file.path.includes('/')) return false;
+  if (/^(?:\.github\/(?:copilot-instructions\.md$|instructions\/)|\.claude\/(?:CLAUDE\.md$|rules\/)|\.(?:cursor|windsurf|devin)\/rules\/)/.test(file.path)) return false;
+  // The original include option treats skills as repository procedures.
+  return !(/(^|\/)SKILL\.md$/i.test(file.path) && !file.group);
 }
 
 export function localPath(value) {

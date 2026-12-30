@@ -258,6 +258,7 @@ for (const [rule, files] of CASES) {
 
 // Each case is correct documentation that a rule used to report, or could report by mistake.
 const ACCEPTED = [
+  ['a task of a locally scoped guide', { 'client/help.md': 'Run `npm run dev`.\n', 'client/package.json': '{"scripts":{"dev":"run"}}', '.betterreadme.json': '{"groups":[{"name":"client","paths":["client/help.md"],"scope":"client"}]}' }],
   ['an old script and repeated categories in a history', { 'changes.md': '## Unreleased\n\n### Fixed\n\n## [r4]\n\n### Fixed\n\nReplaced `npm run old` and `src/gone.mjs`.\n\n## [r3]\n\n### Fixed\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],
   ['an archived task and path', { 'past.md': 'Run `npm run old`. Read `src/gone.mjs`.\n', '.betterreadme.json': '{"documents":[{"path":"past.md","kind":"archive"}]}' }],
   ['a conditional directory change', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'if [ -d web ]; then cd web; fi\nnpm run dev'), 'web/package.json': '{}' }],

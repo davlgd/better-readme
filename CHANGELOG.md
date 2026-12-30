@@ -1,5 +1,15 @@
 # Better README changes
 
+## 0.5.0
+
+Use the [documentation map](./guide/organization.md) to choose between a tutorial, procedure, reference and explanation. Check groups of guides or skills against a local component. Run with `--explain` to see selections and exclusions. Existing `include` entries remain supported.
+
+Update local and CI checkers before adding `groups`. Older versions reject that key. Keep the default configuration in a regular file of at most 1 MiB. Check the [file limits](./guide/organization.md#check-the-coverage) if you scan large collections.
+
+Before updating CI, try the new checker locally. Selected instruction names now receive safety checks regardless of case. An explicit shared scope can reveal repeated paragraphs in nested instructions. Competing task definitions can leave additional checks open.
+
+An `AGENTS.md` in a hidden folder such as `.github/AGENTS.md` now needs an explicit group `scope` to check its tasks and inline paths. Choose `.` if the root is the right working directory. Histories with linked prefixes or named major releases at mixed levels can now require manual version review.
+
 ## 0.4.0
 
 Authors can [describe an upgrade](./guide/releases.md) and check selected release histories for duplicate entries. A project can compare a release with a manifest. Mark historical material explicitly to keep retired tasks out of current checks.

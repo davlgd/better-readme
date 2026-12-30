@@ -1,5 +1,8 @@
 {
-  "include": ["SKILL.md", "guide", "editions/0.2.0"],
+  "include": ["editions/0.2.0"],
+  "groups": [
+    { "name": "writing", "paths": ["SKILL.md", "guide"], "scope": ".", "language": "en" }
+  ],
   "documents": [
     { "kind": "history", "path": "CHANGELOG.md", "versionSource": "package.json" },
     { "kind": "template", "path": "templates/issue-bug.md" },
