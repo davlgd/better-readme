@@ -175,7 +175,7 @@ test('a range cannot establish the latest release', () => {
 test('release-like headings at another level prevent a false match and a false mismatch', () => {
   for (const intro of ['# [4.3](./a.md)', '### [4.3] - 2026-03-16', '#### v4.3', '### 4.3 [YANKED]',
     '### v43 (2026-03-16)', '### **4.3.1**', '### `4.3`', '### __[4.3]__',
-    '### \\[4.3.1\\] - 2026-03-16', '### 4\\.3', '### v5: New engine', '### v5 [YANKED]', '### v5 - New engine', '### v5 (beta)', '4.3\n---', '<h2>4.3</h2>']) {
+    '### \\[4.3.1\\] - 2026-03-16', '### 4\\.3', '### v5: New engine', '### v5 [YANKED]', '### v5 - New engine', '### v5 (beta)', '### V8 engine upgrade', '4.3\n---', '<h2>4.3</h2>']) {
     for (const version of ['4.2', '4.3']) {
       const root = fixture({
         'changes.md': intro + '\n\n## 4.2\n\n### Fixed\n', 'a.md': 'Changes\n',
@@ -191,15 +191,17 @@ test('release-like headings at another level prevent a false match and a false m
 });
 
 test('a linked prefix at the wrong level cannot establish version agreement', () => {
-  for (const version of ['4.2', '4.3']) {
-    const root = fixture({
-      'changes.md': '### [Client 4.3](./notes.md)\n\n## Client 4.2\n', 'notes.md': 'Notes\n',
-      'client/package.json': JSON.stringify({ version }),
-    });
-    const result = check(root, { documents: [{ ...selected, headingPrefix: 'Client' }] });
-    assert.deepEqual(result.histories[0].unrecognized, [1]);
-    assert.equal(result.histories[0].current.status, 'unknown-first-release');
-    assert.deepEqual(releaseIssues(result), []);
+  for (const title of ['[Client 4.3](./notes.md)', '[Client](./notes.md) 4.3', '[Client][notes] 4.3', '[Client] 4.3']) {
+    for (const version of ['4.2', '4.3']) {
+      const root = fixture({
+        'changes.md': '### ' + title + '\n\n## Client 4.2\n\n[notes]: ./notes.md\n', 'notes.md': 'Notes\n',
+        'client/package.json': JSON.stringify({ version }),
+      });
+      const result = check(root, { documents: [{ ...selected, headingPrefix: 'Client' }] });
+      assert.deepEqual(result.histories[0].unrecognized, [1]);
+      assert.equal(result.histories[0].current.status, 'unknown-first-release');
+      assert.deepEqual(releaseIssues(result), []);
+    }
   }
 });
 

@@ -94,7 +94,9 @@ test('overlapping groups are rejected and a group exclusion leaves automatic cov
 
 test('linked folders, manifests, policies and paths outside a project cannot become scopes', () => {
   const outside = fixture({ 'package.json': '{"scripts":{"other":"run"}}', 'test.md': '# Outside\n' });
-  const root = fixture({ 'client/help.md': 'Run `npm run build`.\n' });
+  const root = fixture({ 'client/help.md': 'Run `npm run build`.\n', 'client/data.json': '{}' });
+  assert.throws(() => check(root, { groups: [{ ...group, paths: ['client/data.json'] }] }), /needs a local Markdown document/);
+  assert.throws(() => check(root, { groups: [{ ...group, scope: 'client/help.md' }] }), /local directory/);
   symlinkSync(outside, join(root, 'client/other'), 'dir');
   symlinkSync(join(outside, 'package.json'), join(root, 'client/package.json'));
   symlinkSync(join(outside, 'package.json'), join(root, '.betterreadme.json'));
@@ -468,4 +470,93 @@ test('eight four-MiB documents fill the 32 MiB budget', () => {
   assert.equal(loadProject(root, { groups: [group] }).documents.length, 8);
   writeFileSync(join(root, 'client', 'more.md'), 'y');
   assert.throws(() => loadProject(root, { groups: [group] }), /32 MiB/);
+});
+
+test('instruction aliases share task and path evidence per working directory and version', () => {
+  const root = fixture({
+    'AGENTS.md': 'Run `npm run missing`. Read `src/gone.mjs`.\n', 'package.json': '{"version":"2"}', 'src/live.mjs': '',
+  });
+  mkdirSync(join(root, '.github'));
+  symlinkSync('../AGENTS.md', join(root, '.github/copilot-instructions.md'));
+  symlinkSync('AGENTS.md', join(root, 'CLAUDE.md'));
+  for (const paths of [['.'], ['AGENTS.md']]) {
+    const result = check(root, { groups: [{ name: 'all', paths, scope: '.' }] });
+    assert.equal(task(result).length, 1);
+    assert.equal(result.taskChecks.length, 1);
+    assert.equal(result.findings.filter(({ rule }) => rule === 'consistency/paths-exist').length, 1);
+  }
+  const different = check(root, { groups: [{ name: 'project', paths: ['AGENTS.md'], version: '3' }] });
+  assert.deepEqual(different.taskChecks.map(({ reason }) => reason).sort(), ['manifest', 'version-unverified']);
+});
+
+test('a document that is too large is reported once across overlapping selections', () => {
+  const file = 'client/AGENTS.md';
+  const root = fixture({ 'README.md': `# Guide\n\n[Install](./${file}#install)\n`, [file]: 'x'.repeat(4 * 1024 * 1024 + 1) });
+  const result = check(root, { include: ['client'], groups: [{ ...group, paths: [file] }] });
+  assert.equal(result.selection.counts['unreadable-or-large'], 1);
+  assert.equal(result.selection.skippedPaths.length, 1);
+  assert.equal(result.selection.excluded.filter(({ path }) => path === file).length, 1);
+});
+
+test('an inaccessible task directory cannot establish that a manifest is absent', {
+  skip: process.platform === 'win32' || process.getuid?.() === 0,
+}, () => {
+  const root = fixture({ 'client/package.json': '{}', 'manual/page.md': 'Run `npm run build`.\n' });
+  try {
+    chmodSync(join(root, 'client'), 0);
+    const result = check(root, { groups: [{ ...group, paths: ['manual'] }] });
+    assert.ok(result.unavailable.includes('client'));
+    assert.equal(result.taskChecks[0].reason, 'incomplete-manifest');
+  } finally {
+    chmodSync(join(root, 'client'), 0o700);
+  }
+});
+
+test('a deleted tracked page is absent from the exclusion counts before staging', () => {
+  const root = fixture({ 'old.md': 'Page\n', 'still.md': 'Another page\n' });
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+    '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=/dev/null', ...args]).status, 0);
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'sample');
+  rmSync(join(root, 'old.md'));
+  const r = check(root);
+  assert.equal(r.selection.counts['not-selected'], 1);
+  assert.deepEqual(r.selection.excluded, [{ path: 'still.md', reason: 'not-selected' }]);
+});
+
+test('a trailing slash preserves directory-only ignore entries in a component', () => {
+  const root = fixture({
+    'client/web/app.mjs': '', 'client/manual.md': 'See `web/dist/` and `web/dist/app.mjs`. Check `web/other/`.\n',
+    '.gitignore': 'dist/\n',
+  });
+  for (const useGit of [false, true]) {
+    if (useGit) assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+    const r = check(root, { groups: [group] });
+    const findings = r.findings.filter(({ rule }) => rule === 'consistency/paths-exist');
+    assert.equal(findings.length, 1);
+    assert.match(findings[0].message, /web\/other/);
+  }
+});
+
+test('separate working directories keep identical paragraphs out of the copy check', () => {
+  const text = 'The project guide explains the difference between the root checks and the checks that each individual component requires before a contributor can submit a patch.\n';
+  const root = fixture({ 'README.md': '# Test\n\n' + text, 'client/guide.md': text });
+  const copies = (settings) => check(root, { groups: [settings] }).findings.filter(({ rule }) => rule === 'consistency/no-duplication');
+  assert.equal(copies({ ...group, scope: undefined }).length, 1);
+  assert.equal(copies(group).length, 0);
+});
+
+test('the text explanation covers include exclusions, anchor targets and limitations', () => {
+  const root = fixture({
+    '.betterreadme.json': '{"include":["docs"]}', 'docs/intro.md': 'Read [more](../other.md#next).\n',
+    'docs/build/generated.md': 'Built\n', 'docs/a/b/c/d/e/deep.md': 'Deep\n', 'other.md': '# Next\n',
+  });
+  symlinkSync('intro.md', join(root, 'docs/alias.md'));
+  const result = spawnSync(process.execPath, [cli, '--explain', root], { encoding: 'utf8' });
+  assert.match(result.stdout, /Excluded docs\/alias\.md \(link-or-unreadable\)/);
+  assert.match(result.stdout, /Excluded docs\/build \(skipped-folder\)/);
+  assert.match(result.stdout, /Excluded docs\/a\/b\/c\/d\/e \(depth-limit\)/);
+  assert.match(result.stdout, /Excluded other\.md \(anchor-only\)/);
+  assert.match(result.stdout, /An include walk descends four/);
 });

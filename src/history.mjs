@@ -30,6 +30,11 @@ function possibleRelease(text, prefix) {
   // A link may wrap both the prefix and the identifier.
   const lead = start && [start, '[' + start].find((candidate) => text.startsWith(candidate));
   if (lead) text = text.slice(lead.length).trimStart();
+  else if (prefix && text.startsWith('[' + bare(prefix) + ']')) {
+    // A heading can link only the component name, then give its version.
+    const tail = text.slice(bare(prefix).length + 2);
+    text = tail.replace(/^(?:\((?:[^()]|\([^()]*\))*\)|\[[^\]]*\])?\s+/, '');
+  }
   // A version marker distinguishes "v5 - Overview" from "1 - Features".
   return /^\[?(?:v\d+|\d+(?:[._+-](?=\S)|\]|\s*[-–—(]\s*\d{4}-|$))/i.test(text);
 }

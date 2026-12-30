@@ -179,7 +179,10 @@ function readCommands(root, unavailable, scope = '.') {
   // Runners whose manifest can declare tasks this scan can't see.
   const lenient = new Set();
 
-  const entries = new Set(listDir(join(root, scope), () => unavailable.add(scope)));
+  const entries = new Set(listDir(join(root, scope), () => {
+    unavailable.add(scope);
+    for (const runner of Object.keys(commands)) lenient.add(runner);
+  }));
   function manifest(name, runner, field) {
     const value = entries.has(name) ? readSource(root, at(name), unavailable, parseObject) : null;
     const tasks = value?.[field];
@@ -315,7 +318,14 @@ function githubSlug(root, pkg) {
 /** Lists the files of the repository that Git doesn't ignore, or walks the tree without Git. */
 function listFiles(root, unavailable) {
   const out = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
-  if (out != null) return { files: out.split('\0').filter(Boolean), fromGit: true };
+  if (out != null) {
+    // The index still lists paths deleted from the working directory.
+    const deleted = new Set((git(root, ['ls-files', '-z', '--deleted']) ?? '').split('\0'));
+    // Git may also list entries below an unreadable directory as deleted.
+    // Keep those candidates so the document walk can report the gap.
+    const files = out.split('\0').filter((path) => path && (!deleted.has(path) || internalEntry(root, path)));
+    return { files, fromGit: true };
+  }
   // Without Git, honor the folders the root .gitignore names, and stay shallow.
   const patterns = new Set(
     (readText(join(root, '.gitignore')) ?? '')
@@ -516,14 +526,16 @@ export function loadProject(root, options = {}) {
     }
     return file;
   };
+  const unread = new Set();
   const add = (path, role) => {
-    if (!path || documents.has(path)) return;
+    if (!path || documents.has(path) || unread.has(path)) return;
     const document = read(path, role);
     if (document) {
       document.instruction = role === 'agent' || (role === 'guide' && reservedInstruction(path));
       document.rootRule = role === 'agent' && isRuleFile(path);
       documents.set(path, document);
     } else {
+      unread.add(path);
       const location = internalEntry(root, path);
       if (location) track(role === 'agent' ? path : role)(path, location.missing);
       if (location) selection.omit(path, 'unreadable-or-large', selection.members.get(path)?.name);
@@ -718,7 +730,7 @@ export function loadProject(root, options = {}) {
       return {
         scope, commands: local.commands, lenientRunners: local.lenient, pkg: local.pkg,
         names: new Set(), exists: (path) => exists(at(path)),
-        isDirectory: (path) => project.isDirectory(at(path)), isIgnored: (path) => project.isIgnored(at(path)),
+        isDirectory: (path) => project.isDirectory(at(path)), isIgnored: (path, dir) => project.isIgnored(at(path), dir),
       };
     },
     commands,
@@ -734,18 +746,20 @@ export function loadProject(root, options = {}) {
       return Boolean(location?.entry?.isDirectory());
     },
     /** Tells whether Git ignores a path, which then holds generated or local files. */
-    isIgnored(path) {
-      if (!fromGit) return listing.ignored(path, false);
+    isIgnored(path, directory = false) {
+      if (!fromGit) return listing.ignored(path, directory);
       // One call lists what Git ignores, as files and as whole folders.
       ignored ??= (git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']) ?? '').split('\0').filter(Boolean);
       if (ignored.some((entry) => (entry.endsWith('/') ? `${path}/`.startsWith(entry) : entry === path))) return true;
       // A file that doesn't exist isn't listed: ask Git about it, a limited number of times.
-      if (!asked.has(path) && asked.size < 50) asked.set(path, git(root, ['check-ignore', '--', path]) != null);
-      return asked.get(path) ?? false;
+      const query = directory ? path + '/' : path;
+      if (!asked.has(query) && asked.size < 50) asked.set(query, git(root, ['check-ignore', '--', query]) != null);
+      return asked.get(query) ?? false;
     },
     /** Loads another Markdown file of the repository, to check the anchors a link targets. */
     document(path) {
       const key = relative(root, resolve(root, path)).split(sep).join('/');
+      if (unread.has(key)) return null;
       if (!documents.has(key)) {
         const target = read(key, 'linked');
         if (!target && exists(key) === true) unavailable.add(key);

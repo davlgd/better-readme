@@ -81,7 +81,7 @@ The optional version comparison applies to the selected file alone. Use it only 
 
 The `histories` section of the JSON report lists release lines, unrecognized headings and the comparison status. Use an exact file path to a regular `package.json` in the project, without symbolic links. A missing or unreadable source leaves the version unknown.
 
-An unsupported level-two heading before the first recognized release prevents a conclusion. So does a heading at another level that looks like a version at the start, after an optional configured prefix, bracket or `v`. The checker allows for emphasis, code marks and a date here.
+An unsupported level-two heading before the first recognized release prevents a conclusion. So does a heading at another level that looks like a version at the start, after an optional configured prefix, bracket or `v`. The checker allows for emphasis, code marks and a date here. Even an ordinary category starting with `v` or `V` and a digit, such as `### V8 engine upgrade`, can leave the comparison open.
 
 Check the heading levels by hand as well. Without a configured prefix, `### Release 4.3` and `### [spring-26]` look like ordinary categories. They can escape the unrecognized list and leave an earlier release looking current.
 
