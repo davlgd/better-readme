@@ -41,6 +41,18 @@ function blankComments(line) {
   return line.replace(/<!--.*?-->/g, (match) => ' '.repeat(match.length));
 }
 
+// Retain the position of a span in a sentence without treating its
+// arguments as prose. A warning can end at a comma after an example.
+export function instructionText(line) {
+  if (isDense(line)) return '';
+  const text = blankComments(line.replace(CODE_SPAN, '`')).split('<!--', 1)[0];
+  // Read emphasis around words in a warning without losing list
+  // markers, thematic breaks or underscores inside identifiers.
+  return text.replace(/^\s*(?:>\s*)+/, '')
+    .replace(/\*{1,3}(?=[^\s*])|(?<=[^\s*])\*{1,3}/g, '')
+    .replace(/(?<![\p{L}\p{N}_])_{1,3}(?=[^\s_])|(?<=[^\s_])_{1,3}(?![\p{L}\p{N}_])/gu, '');
+}
+
 /** Returns the inline code spans of a line, without their backticks. */
 export function inlineCodeSpans(line) {
   if (isDense(line)) return [];

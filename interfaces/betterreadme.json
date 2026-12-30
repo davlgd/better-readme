@@ -1,0 +1,14 @@
+{
+  "allowPositionals": true,
+  "options": {
+    "format": { "type": "string", "default": "human" },
+    "fail-on": { "type": "string", "default": "error" },
+    "config": { "type": "string" },
+    "explain": { "type": "boolean", "default": false },
+    "draft": { "type": "string", "multiple": true, "default": [] },
+    "list-rules": { "type": "boolean", "default": false },
+    "edition": { "type": "string" },
+    "version": { "type": "boolean", "default": false },
+    "help": { "type": "boolean", "short": "h", "default": false }
+  }
+}
