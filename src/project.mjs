@@ -6,6 +6,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join, normalize, relative, resolve, sep } from 'node:path';
 
 import { ConfigError, entryAt, internalEntry, isNested } from './documents.mjs';
+import { readHistory } from './history.mjs';
 import { parseMarkdown } from './markdown.mjs';
 
 // GitHub displays the first README it finds in this order.
@@ -495,13 +496,26 @@ export function loadProject(root, options = {}) {
   for (const { target } of documents.values()) if (target) reservedPaths.add(target);
   const reservedInstruction = (path) => /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/i.test(path)
     || isRuleFile(path);
-  for (const { path, kind } of options.documents ?? []) {
+  const histories = [];
+  for (const selection of options.documents ?? []) {
+    const { path, kind, versionSource } = selection;
     const reserved = reservedPaths.has(path) || reservedInstruction(path)
       || /^(?:(?:docs|\.github)\/)?(?:readme|contributing)\.(?:md|markdown)$/i.test(path);
     if (reserved) throw new ConfigError(`${path} already has a documentation role`);
     if (!entryAt(root, path)?.isFile()) throw new ConfigError(`Expected a local Markdown file for ${kind}: ${path}`);
     add(path, kind);
     if (!documents.has(path)) throw new ConfigError(`Cannot read ${kind}: ${path}`);
+    const file = documents.get(path);
+    file.historical = kind === 'history' || kind === 'archive';
+    if (kind === 'history') {
+      const version = versionSource && entryAt(root, versionSource)?.isFile()
+        ? parseObject(readText(join(root, versionSource)))?.version : null;
+      const history = readHistory(file, selection, version);
+      histories.push(history);
+      file.releaseLines = new Set(history.entries.map(({ line }) => line));
+      file.unreleasedLines = new Set(history.unreleased);
+      file.unrecognizedLines = history.unrecognized;
+    }
   }
   // A skill is an instruction file too, and so is an agent file of a folder that is skipped by default: once named, both get the rules of agent files.
   const isAgentGuide = (path) => /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/.test(path)
@@ -606,6 +620,7 @@ export function loadProject(root, options = {}) {
     get unavailable() {
       return [...unavailable];
     },
+    histories,
     readmes: ['.github', ''].map((dir) => findFile(root, [dir], /^readme(\.(md|markdown|mdown|rst|txt|adoc))?$/i)).filter(Boolean),
     contributings: CONTRIBUTING_DIRS.map((dir) => findFile(root, [dir], /^contributing(\.(md|markdown))?$/i)).filter(Boolean),
     licenseFiles,

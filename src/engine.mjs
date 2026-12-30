@@ -167,6 +167,7 @@ export function check(root, config = {}) {
     unavailable: project.unavailable,
     files: project.documents.map((document) => document.path),
     documents: project.documents.map(({ path, role }) => ({ path, kind: role })),
+    histories: project.histories,
     taskChecks,
     findings,
     counts,

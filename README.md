@@ -8,16 +8,18 @@ Start with the [writing guide](./guide/readme.md) or the [minimal outline](./tem
 
 For your first contribution, read [our guidelines](./CONTRIBUTING.md). To write your own, follow the [contribution guide](./guide/contributions.md).
 
+For an upgrade, read the [changes](./CHANGELOG.md). To explain one, use the [release and migration guide](./guide/releases.md).
+
 The project provides:
 
-- [`RULES.md`](./RULES.md): 56 rules a script checks, and 30 rules to review by hand
+- [`RULES.md`](./RULES.md): 58 rules a script checks, and 33 rules to review by hand
 - [`bin/betterreadme.mjs`](./bin/betterreadme.mjs): the checker, which reports each finding with a file and a line
 - [`SKILL.md`](./SKILL.md): an [agent skill](https://agentskills.io/) to audit, fix, or write these files
-- [`templates/`](./templates/) with writing outlines, issue forms and pull request forms
+- [`templates/`](./templates/) with writing outlines, issue and pull request forms, and release templates
 
 ## Status
 
-Better README is at version 0.3.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
+Better README is at version 0.4.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
 
 The checker is read-only. The [test workflow](./.github/workflows/test.yml) runs the suite and checks this repository.
 
@@ -68,7 +70,7 @@ Run the checker from this folder. With a dot, it checks Better README itself:
 node bin/betterreadme.mjs .
 ```
 
-Look for zero errors and zero warnings in the final summary. This run reads the README, CONTRIBUTING, `AGENTS.md`, `SKILL.md`, the guides, the edition documents and the submission templates. It leaves out `RULES.md`, the outlines, and `research/`, which quote what the rules forbid.
+Look for zero errors and zero warnings in the final summary. This run reads the README, CONTRIBUTING, `AGENTS.md`, `SKILL.md`, the changelog, the guides, the edition documents and the submission templates. It leaves out `RULES.md`, the outlines, and `research/`, which quote what the rules forbid.
 
 Replace the dot with the path of another repository to check it. The checker prints the findings by file, with their line, their level, and their rule. For example, for a repository with three problems:
 
@@ -113,7 +115,7 @@ The exit code tells the result:
 - `1`: a finding reaches it
 - `2`: the invocation or the configuration is wrong, or the checker itself fails
 
-In a continuous integration job, run the checker with `--fail-on warning` to fail on any warning or error, including existing ones. Read `unavailable` in JSON even after exit code 0. That code gives no assurance about files the checker could not read.
+In a continuous integration job, run the checker with `--fail-on warning` to fail on any warning or error, including existing ones. Read `unavailable` in JSON even after exit code 0. That code gives no assurance about files the checker could not read. For each requested version comparison, check `histories[].current.status` too. Both `source-unavailable` and `unknown-first-release` leave it undecided.
 
 The JSON report identifies the format with `formatVersion` and the checker with `version`. Its `review` field names the edition, scope and selected README. The status stays `unassessed` because the decision belongs to a reviewer. Use `--list-rules --format json` for the checklist.
 
@@ -159,7 +161,7 @@ A `.betterreadme.json` file at the root of the checked repository configures the
 - `rules`: the level of a rule, or `off`
 - `options`: the thresholds
 - `include` lists other files to check
-- `documents` assigns roles to selected files, including [templates and drafts](./guide/contributions.md#check-a-draft-offline). The key requires version 0.3.0 or later
+- `documents` assigns roles to selected files, including [templates and drafts](./guide/contributions.md#check-a-draft-offline) and [histories and archives](./guide/releases.md#check-a-history). Templates and drafts require version 0.3.0 or later. Histories and archives require 0.4.0 or later
 
 ```json
 {

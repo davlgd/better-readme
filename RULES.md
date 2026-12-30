@@ -195,6 +195,9 @@ Declared and missing tasks cite `manifest`. For a skipped task, look up its reas
 | `incomplete-manifest` | The manifest is inaccessible, dangling, invalid, ambiguous or incomplete. A task folder can also be inaccessible, cyclic or past the traversal limit. |
 | `no-manifest` | No manifest supplies the runner's task list. |
 | `possible-file` | The argument may name a file or path. |
+| `historical` | An older example can refer to a past manifest. |
+
+**Historical examples.** A `history` or `archive` keeps link and security checks. Its old tasks and inline paths can refer to an earlier revision, so they are excluded from current task and path validation.
 
 **Task runners.** The checker knows the tasks of npm, pnpm, Yarn, Bun, Make, just, Mise, Task, Composer, and Deno, in their `run` form. It doesn't read shorthands such as `yarn lint`.
 
@@ -221,6 +224,15 @@ Without a clone, the checker accepts the project name or a simple folder name op
 **License.** `consistency/license-matches` takes the first line of the License section that names a license as the license of the project. It compares recognized licenses when it can read the files. A refused license source suspends the comparison and appears in `unavailable`. A manifest that cannot be read also leaves private terms uncertain. A readable file without a recognized signature adds no family to the comparison.
 
 **Duplication.** `consistency/no-duplication` sees word-for-word copies. `review/single-source` covers a fact written twice.
+
+### Release histories
+
+| Rule | Level | Requirement |
+| --- | --- | --- |
+| `history/unique-release` | error | A release identifier occurs once in a selected history or its explicitly shared series |
+| `history/current-version` | error | When a history opts into a version comparison, its first published entry matches the exact version in the selected `package.json` |
+
+Use the [history conventions](./guide/releases.md#check-a-history) only where those assumptions hold. The checker compares literal labels. It cannot infer release order from a name, validate a date or establish that a tag exists. Missing evidence leaves the comparison open. A history may repeat category headings across releases. Repeated pending headings in a file still make navigation ambiguous. Read local links and review the current procedure separately.
 
 ### CONTRIBUTING
 
@@ -371,6 +383,14 @@ On the page of a repository, GitHub shows the README and the CONTRIBUTING in a c
 | `review/reproduction` | Can a maintainer reproduce the reported difference or recognize when a request is satisfied? | A minimal case, expected and observed behavior, or a concrete success criterion |
 | `review/change-evidence` | Can a reviewer tell why the change is needed, what it affects and what remains unchecked? | Compare the description with the patch, the checks actually run and any affected instructions |
 
+### Releases review
+
+| Rule | Question | Evidence |
+| --- | --- | --- |
+| `review/upgrade-impact` | Can a reader of the previous release decide whether and when to upgrade? | The affected audience, observable change, compatibility window and any action before upgrading |
+| `review/migration` | Can a reader move from the old behavior to the new one and check the result? | A worked before and after, validation steps and limits on recovery |
+| `review/release-evidence` | Do identifiers, dates, links and availability agree for each published line? | Compare the entries with the actual distribution records and flag unavailable evidence |
+
 ### Agent instructions review
 
 | Rule | Question | Evidence |
@@ -395,7 +415,7 @@ The research notes in [`research/`](./research/) list about 120 candidate rules.
 | Commit messages | Delegated to commitlint | The rules ask that the convention is stated, not that commits follow it |
 | Running the documented commands | Reviewed, `review/accuracy` and `review/unattended` | A checker that runs the commands of a repository it doesn't trust is a risk |
 | Line breaks of the rendered page | Reviewed, `review/rendering` | A script doesn't see the page that GitHub renders |
-| Tool versions, package name, and description against the manifests | Reviewed, `review/requirements` and `review/names` | Not attempted in this version: each ecosystem writes versions and install commands differently |
+| Tool versions, package name, and description against the manifests | Reviewed, `review/requirements` and `review/names` | A history can opt into a narrow version comparison. Other ecosystem conventions need separate evidence |
 | The title against the name of the project | Reviewed, `review/names` | A project name and its title differ legitimately |
 | The length of the description, a description that leads with the value for the user | Declined | Not attempted in this version |
 | A README left as its generator wrote it | Declined | Would need the text of each generator: `content/no-placeholder` knows common markers and the exact prompts of the minimal outline |

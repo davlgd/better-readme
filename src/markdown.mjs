@@ -60,8 +60,8 @@ export function plainText(markdown) {
   const outside = (text) =>
     decodeEntities(
       text
-        .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/\[((?:[^\][]|\[[^\]]*\])*)\]\([^)]*\)/g, '$1')
+        .replace(INLINE_IMAGE, '$1')
+        .replace(INLINE_LINK, '$1')
         .replace(/\[([^\]]*)\]\[[^\]]*\]/g, '$1')
         .replace(/<[^>]+>/g, '')
         .replace(/(\*\*|__)(.*?)\1/g, '$2')
@@ -115,6 +115,16 @@ function extractLinks(text, number, links, images) {
   }
   for (const match of text.matchAll(/<(https?:\/\/[^>\s]+)>/g)) {
     links.push({ line: number, text: match[1], url: match[1], kind: 'autolink' });
+  }
+}
+
+function extractReferences(shown, number, references) {
+  for (const match of shown.matchAll(/(!?)\[([^\]]+)\]\[([^\]]*)\]/g)) {
+    references.push({ line: number, image: match[1] === '!', text: plainText(match[2]), label: (match[3] || match[2]).toLowerCase() });
+  }
+  // Shortcut references: [label] alone, resolved later if a definition exists.
+  for (const match of shown.matchAll(/(?<![!\]])\[([^\][^][^\][]*)\](?![[(:])/g)) {
+    references.push({ line: number, image: false, text: plainText(match[1]), label: match[1].toLowerCase(), shortcut: true });
   }
 }
 
@@ -272,6 +282,7 @@ export function parseMarkdown(source) {
       const title = blankComments(heading[2] ?? '').trim();
       headings.push({ line: number, level: heading[1].length, text: title, plain: plainText(title), slug: slug(title) });
       extractLinks(shown, number, links, images);
+      extractReferences(shown, number, references);
       continue;
     }
 
@@ -287,23 +298,17 @@ export function parseMarkdown(source) {
     const definition = /^ {0,3}\[([^\]^][^\]]*)\]:\s*(<[^>]*>|\S+)/.exec(line);
     if (definition) {
       closeParagraph();
-      if (!hidden) definitions.set(definition[1].toLowerCase(), { line: number, url: definition[2].replace(/^<|>$/g, '') });
+      if (!hidden && !definitions.has(definition[1].toLowerCase())) definitions.set(definition[1].toLowerCase(), { line: number, url: definition[2].replace(/^<|>$/g, '') });
       continue;
     }
 
     extractLinks(shown, number, links, images);
+    extractReferences(shown, number, references);
     // HTML headings, which centered titles with a logo often use.
     const htmlHeading = /<h([1-6])\b[^>]*>(?:(.*?)<\/h\1>)?/i.exec(shown);
     if (htmlHeading) {
       const title = plainText(htmlHeading[2] ?? '');
       headings.push({ line: number, level: Number(htmlHeading[1]), text: title, plain: title, slug: slug(title), html: true });
-    }
-    for (const match of shown.matchAll(/(!?)\[([^\]]+)\]\[([^\]]*)\]/g)) {
-      references.push({ line: number, image: match[1] === '!', text: plainText(match[2]), label: (match[3] || match[2]).toLowerCase() });
-    }
-    // Shortcut references: [label] alone, resolved later if a definition exists.
-    for (const match of shown.matchAll(/(?<![!\]])\[([^\][^][^\][]*)\](?![[(:])/g)) {
-      references.push({ line: number, image: false, text: plainText(match[1]), label: match[1].toLowerCase(), shortcut: true });
     }
 
     const isBlank = shown.trim() === '';

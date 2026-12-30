@@ -96,6 +96,8 @@ test('a repository that follows the rules has no finding', () => {
 
 // Each case changes the clean repository so that one rule, and no other, reports it.
 const CASES = [
+  ['history/unique-release', { 'changes.md': '## [r4] - 2026-03-14\n\n## [r4] - 2026-03-10\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],
+  ['history/current-version', { 'changes.md': '## 4.2\n', 'package.json': JSON.stringify({ ...PACKAGE, version: '4.3' }), '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history","versionSource":"package.json"}]}' }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'for i in 1 2; do npm run missing; done') }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + '\nFirst, `npm ci && make missing`.\n', Makefile: 'build:\n' }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'git clone https://example.org/copy.git\ncd ./copy\nnpm run missing') }],
@@ -152,6 +154,7 @@ const CASES = [
   ['code/no-prompt', { 'README.md': README.replace('npm install', '$ npm install') }],
   ['code/no-placeholder', { 'README.md': README.replace('--global tidepool', '--global tidepool <bucket>') }],
   ['code/no-placeholder', { 'README.md': README.replace('--global tidepool', '[--global] tidepool') }],
+  ['links/relative-exists', { 'changes.md': '## [4.2] - 2026-03-16\n\n[4.2]: ./missing.md\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],
   ['links/relative-exists', { 'README.md': README.replace('./LICENSE', './LICENSE.txt') }],
   ['links/relative-exists', { 'README.md': README.replace('./LICENSE', './License') }],
   ['links/anchor-exists', { 'AGENTS.md': AGENTS.replace('#check-your-change', '#checks') }],
@@ -255,6 +258,8 @@ for (const [rule, files] of CASES) {
 
 // Each case is correct documentation that a rule used to report, or could report by mistake.
 const ACCEPTED = [
+  ['an old script and repeated categories in a history', { 'changes.md': '## Unreleased\n\n### Fixed\n\n## [r4]\n\n### Fixed\n\nReplaced `npm run old` and `src/gone.mjs`.\n\n## [r3]\n\n### Fixed\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],
+  ['an archived task and path', { 'past.md': 'Run `npm run old`. Read `src/gone.mjs`.\n', '.betterreadme.json': '{"documents":[{"path":"past.md","kind":"archive"}]}' }],
   ['a conditional directory change', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'if [ -d web ]; then cd web; fi\nnpm run dev'), 'web/package.json': '{}' }],
   ['a grouped directory change', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', '{ cd web; npm run dev; }'), 'web/package.json': '{}' }],
   ['a loop over subprojects', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'for d in api web; do cd "$d"; npm run build; done') }],
@@ -538,6 +543,22 @@ test('the command line sets its exit code and writes a complete JSON report thro
   assert.match(syntax.stderr, /Invalid JSON/);
   assert.doesNotMatch(syntax.stderr, /%0A|%09/);
   assert.match(run('--version').stdout, /^\d+\.\d+\.\d+\n$/);
+});
+
+test('the text report distinguishes unrecognized releases, unavailable sources and a match', () => {
+  function run(changes, versionSource = 'package.json') {
+    const documents = [{ path: 'changes.md', kind: 'history', versionSource }];
+    const root = repository({ ...CLEAN, 'changes.md': changes, 'package.json': JSON.stringify({ ...PACKAGE, version: '4.2' }),
+      '.betterreadme.json': JSON.stringify({ documents }) });
+    const output = spawnSync(process.execPath, [CLI, root], { encoding: 'utf8' });
+    assert.equal(output.status, 0, output.stderr + output.stdout);
+    return output.stdout;
+  }
+  const unknown = run('### **4.3**\n\n## 4.2\n');
+  assert.match(unknown, /changes\.md  Unrecognized release headings at lines 1\n/);
+  assert.match(unknown, /changes\.md  Version comparison unavailable \(unknown-first-release\)/);
+  assert.match(run('## 4.2\n', 'client/package.json'), /Version comparison unavailable \(source-unavailable\)/);
+  assert.doesNotMatch(run('## 4.2\n'), /Version comparison unavailable|Unrecognized release headings/);
 });
 
 test('RULES.md documents every rule with the level and the summary of the code', () => {
