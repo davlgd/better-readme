@@ -197,7 +197,7 @@ Declared and missing tasks cite `manifest`. For a skipped task, look up its reas
 | `possible-file` | The argument may name a file or path. |
 | `historical` | An older example can refer to a past manifest. |
 
-**Historical examples.** A `history` or `archive` keeps link and security checks. Its old tasks and inline paths can refer to an earlier revision, so they are excluded from current task and path validation.
+**Historical examples.** A `history` or `archive` skips current task and inline path checks because its instructions can refer to an earlier revision. Other document rules still apply, including links, security, structure, code blocks, style and duplication.
 
 **Task runners.** The checker knows the tasks of npm, pnpm, Yarn, Bun, Make, just, Mise, Task, Composer, and Deno, in their `run` form. It doesn't read shorthands such as `yarn lint`.
 

@@ -27,9 +27,11 @@ function possibleRelease(text, prefix) {
   const bare = (value) => value.replace(/[*`\\]|(?<![a-z\d])_|_(?![a-z\d])/gi, '');
   text = bare(text);
   const start = prefix && bare(prefix) + ' ';
-  if (start && text.startsWith(start)) text = text.slice(start.length).trimStart();
-  // The v in "v5: Changes" distinguishes it from "1: Features".
-  return /^\[?(?:v\d+(?::|\s+\[)|v?\d+(?:[._+-](?=\S)|\]|\s*[-–—(]\s*\d{4}-|$))/i.test(text);
+  // A link may wrap both the prefix and the identifier.
+  const lead = start && [start, '[' + start].find((candidate) => text.startsWith(candidate));
+  if (lead) text = text.slice(lead.length).trimStart();
+  // A version marker distinguishes "v5 - Overview" from "1 - Features".
+  return /^\[?(?:v\d+|\d+(?:[._+-](?=\S)|\]|\s*[-–—(]\s*\d{4}-|$))/i.test(text);
 }
 
 export function readHistory(file, selection, declared) {
