@@ -2,6 +2,10 @@
 
 This document explains how to change Better README: its rules, its checker, and its skill. People and coding agents follow it. The [README](./README.md#requirements) gives the requirements, and [`RULES.md`](./RULES.md) the rules.
 
+For a small correction, start from a [local checkout](./README.md#installation). Work at its root. There are no dependencies to install. Run the [checks](#check-your-change), inspect the result and explain what you changed. See [which decisions need agreement](#submit-a-change) before changing a rule.
+
+For questions, requests or problems, [choose a reporting route](./README.md#support) before sharing any details.
+
 ## Propose a change
 
 A rule earns its place when it's precise, and when a source or a real repository shows the problem it prevents. Before you add one, decide its kind:
@@ -85,7 +89,7 @@ document the wrap option
 
 ## Submit a change
 
-Open a pull request on [the repository](https://github.com/davlgd/better-readme/pulls). Describe it briefly: its reason, and how you verified it. For a rule, give the repositories you ran it on, and what it found there. The maintainer reviews every change.
+Open a pull request against `main` on [the repository](https://github.com/davlgd/better-readme/pulls). Use the [short form](./templates/pull-request-short.md) for a correction or the [detailed form](./templates/pull-request.md) for a change that needs context. Describe it briefly: its reason, and how you verified it. For a rule, give the repositories you ran it on, and what it found there. The maintainer reviews every change.
 
 Ask the maintainer before you:
 
