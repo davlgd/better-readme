@@ -101,6 +101,8 @@ const INTERFACE = {
 };
 
 const CASES = [
+  ['links/relative-exists', { 'README.md': README + '\n[Missing](/docs/missing.md)\n',
+    'package.json': JSON.stringify({ ...PACKAGE, repository: 'https://github.com/org/tidepool.git' }) }],
   ['consistency/command-options', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'tidepool sync --file') }],
   ['history/unique-release', { 'changes.md': '## [r4] - 2026-03-14\n\n## [r4] - 2026-03-10\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],
   ['history/current-version', { 'changes.md': '## 4.2\n', 'package.json': JSON.stringify({ ...PACKAGE, version: '4.3' }), '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history","versionSource":"package.json"}]}' }],
@@ -267,6 +269,10 @@ for (const [rule, files] of CASES) {
 const ACCEPTED = [
   ['a command marked as retired', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING + '\nThis syntax is no longer supported:\n\n```sh\ntidepool sync --gone\n```\n' }],
   ['an option named in prose', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING + '\nUse `tidepool sync --file` to choose the document.\n' }],
+  ['a host route to a separate revision of this project', { 'README.md': README + '\n[Earlier usage](/org/tidepool/blob/earlier/docs/outdated.md#first-steps)\n',
+    'package.json': JSON.stringify({ ...PACKAGE, repository: 'https://github.com/org/tidepool.git' }) }],
+  ['host routes to a revision root and its raw contents', { 'README.md': README + '\n[Tag](/org/tidepool/tree/v2) [Branch](/org/tidepool/tree/dev/) [Spec](/org/tidepool/raw/stable/spec.md)\n',
+    'package.json': JSON.stringify({ ...PACKAGE, repository: 'https://github.com/org/tidepool.git' }) }],
   ['a documented short option with its value', { ...INTERFACE, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'tidepool sync -f ./file') }],
   ['a task of a locally scoped guide', { 'client/help.md': 'Run `npm run dev`.\n', 'client/package.json': '{"scripts":{"dev":"run"}}', '.betterreadme.json': '{"groups":[{"name":"client","paths":["client/help.md"],"scope":"client"}]}' }],
   ['an old script and repeated categories in a history', { 'changes.md': '## Unreleased\n\n### Fixed\n\n## [r4]\n\n### Fixed\n\nReplaced `npm run old` and `src/gone.mjs`.\n\n## [r3]\n\n### Fixed\n', '.betterreadme.json': '{"documents":[{"path":"changes.md","kind":"history"}]}' }],

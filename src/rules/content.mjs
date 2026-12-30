@@ -440,7 +440,7 @@ export default [
         for (const link of [...file.doc.links, ...file.doc.images]) {
           const target = localTarget(project, file, link.url);
           if (target && target.path !== null && project.exists(target.path) === false) {
-            report({ file: file.path, line: link.line, message: `\`${link.url}\` targets a file that doesn't exist: check the path and its letter case` });
+            report({ file: file.path, line: link.line, evidence: target, message: `\`${link.url}\` targets a file that doesn't exist: check the path and its letter case` });
           }
         }
       }
@@ -466,7 +466,7 @@ export default [
           if (!anchors) continue;
           const wanted = target.fragment.toLowerCase();
           if (![...anchors].some((anchor) => anchor.toLowerCase() === wanted)) {
-            report({ file: file.path, line: link.line, message: `\`${link.url}\` targets a section that doesn't exist` });
+            report({ file: file.path, line: link.line, evidence: target, message: `\`${link.url}\` targets a section that doesn't exist` });
           }
         }
       }
@@ -712,6 +712,12 @@ export function localTarget(project, file, url) {
   const fragment = safeDecode(rest.join('#'));
   const path = safeDecode(rawPath.split('?')[0]);
   if (path === '') return { path: null, fragment };
+  // A host-relative route can point to another revision. Its target cannot
+  // be inferred from this checkout, even when the file name is familiar.
+  if (project.github && path.toLowerCase().startsWith('/' + project.github + '/')) {
+    const route = path.slice(project.github.length + 2);
+    if (/^(?:(?:blob|raw)\/[^/]+\/.+|tree\/[^/]+)/.test(route)) return null;
+  }
   // A linked folder changes the base for ".." in its documents. A link
   // to a single file still has its own containing folder.
   const source = linkSource(file);
