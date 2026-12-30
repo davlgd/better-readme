@@ -1,6 +1,7 @@
 // Rules that compare the documentation with the repository: the commands and paths it
 // names, the files a project provides, and how instruction files share their content.
 
+import { isNested } from '../documents.mjs';
 import { logicalLines, segments } from '../shell.mjs';
 import { dirname } from 'node:path';
 
@@ -53,12 +54,19 @@ const LICENSE_NAMES = [
 ];
 
 const eachDocument = (project) => project.documents.filter((file) => !file.alias);
-const rootAgents = (project) => project.agents.filter((agent) => !agent.alias);
-
-/** Tells whether an instruction file belongs to a subfolder, where commands run against another manifest. */
-function isNested(file) {
-  return file.role === 'agent' && /^[^.][^/]*\//.test(file.path) && !/(^|\/)SKILL\.md$/.test(file.path);
+// A shared guide and instruction file can have different security rules.
+// Each physical source needs only one pass for a given task context.
+function* eachSource(project) {
+  const seen = new Set();
+  for (const file of eachDocument(project)) {
+    const key = JSON.stringify([file.target ?? file.path, isNested(file)]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    yield file;
+  }
 }
+
+const rootAgents = (project) => project.agents.filter((agent) => !agent.alias);
 
 /** Tells whether a file is one that agents load whole, as opposed to a rule file of a tool's folder. */
 function isMainAgentFile(file) {
@@ -180,7 +188,7 @@ export default [
     level: 'error',
     summary: 'The repository has a license file at its root, such as `LICENSE`, `COPYING`, or a `LICENSES/` folder, unless a manifest declares it `UNLICENSED` or proprietary',
     check({ project, report }) {
-      if (project.licenseFiles.length > 0 || project.isPrivate) return;
+      if (project.licenseFiles.length > 0 || project.incompleteLicenses || project.uncertain.has('manifest') || project.isPrivate) return;
       report({ file: 'LICENSE', line: 1, message: 'No license file: without one, nobody can legally use, copy, or change the project. For a proprietary project, declare the license `UNLICENSED` in the manifest' });
     },
   },
@@ -227,7 +235,7 @@ export default [
     level: 'info',
     summary: 'The repository has a `SECURITY.md` telling how to report a vulnerability privately, unless a manifest declares it `UNLICENSED` or proprietary',
     check({ project, report }) {
-      if (project.hasSecurityPolicy || project.isPrivate) return;
+      if (project.hasSecurityPolicy || project.uncertain.has('security') || project.uncertain.has('manifest') || project.isPrivate) return;
       report({ file: 'SECURITY.md', line: 1, message: 'No security policy: add a SECURITY.md telling how to report a vulnerability' });
     },
   },
@@ -236,7 +244,7 @@ export default [
     level: 'error',
     summary: 'Every task the documentation runs, such as `npm run lint` or `make test`, is declared in the manifest of its runner',
     check({ project, report, taskChecks }) {
-      for (const file of eachDocument(project)) {
+      for (const file of eachSource(project)) {
         const reported = new Set();
         for (const { line, words, before, moved } of commandLines(project, file)) {
           const task = taskInvocation(words);
@@ -252,8 +260,8 @@ export default [
           else if (!/^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*$/.test(name) || (runner === 'just' && !/^[A-Za-z_]/.test(name))) skip = 'unsupported-argument';
           else if (project.lenientRunners.has(runner)) skip = 'incomplete-manifest';
           else if (!declared) skip = 'no-manifest';
-          else if (!declared.has(name) && ['bun', 'deno'].includes(words[0]) && (/\.[cm]?[jt]sx?$/.test(name) || (project.exists(name) && !project.isDirectory(name)))) skip = 'possible-file';
-          else if (!declared.has(name) && runner === 'make' && project.exists(name)) skip = 'possible-file';
+          else if (!declared.has(name) && ['bun', 'deno'].includes(words[0]) && (/\.[cm]?[jt]sx?$/.test(name) || project.exists(name) === null || (project.exists(name) && !project.isDirectory(name)))) skip = 'possible-file';
+          else if (!declared.has(name) && runner === 'make' && project.exists(name) !== false) skip = 'possible-file';
           if (skip) {
             record('skipped', skip);
             continue;
@@ -279,7 +287,7 @@ export default [
     level: 'info',
     summary: 'A path written as inline code, whose first folder exists in the repository, exists too, unless the text says to create it or Git ignores it',
     check({ project, report }) {
-      for (const file of eachDocument(project)) {
+      for (const file of eachSource(project)) {
         if (isNested(file)) continue;
         const reported = new Set();
         file.doc.lines.forEach((line, index) => {
@@ -288,9 +296,9 @@ export default [
             if (!looksLikePath(span.text)) continue;
             const path = span.text.replace(/^\.\//, '');
             const first = path.split('/')[0];
-            if (!project.isDirectory(first) || project.exists(path) || reported.has(path)) continue;
+            if (!project.isDirectory(first) || project.exists(path) !== false || reported.has(path)) continue;
             // A path relative to the folder of the file isn't a root path.
-            if (project.exists(`${file.path}/../${path}`)) continue;
+            if (project.exists(`${file.path}/../${path}`) !== false) continue;
             // A path Git ignores holds generated or local files, which exist only after a build or a run.
             if (project.isIgnored(path.replace(/\/$/, ''))) continue;
             reported.add(path);
@@ -306,11 +314,14 @@ export default [
     summary: 'A paragraph of 25 words or more lives in one file: the others link to it instead of copying it',
     check({ project, report }) {
       const seen = new Map();
-      for (const file of eachDocument(project)) {
+      for (const file of eachSource(project)) {
+        // A submission is expected to copy fixed text from its template.
+        if (file.role === 'draft') continue;
         for (const { line, key } of normalizedParagraphs(file)) {
           const first = seen.get(key);
           // Instruction files of two subfolders belong to two projects: only files that are read together are compared.
           if (first && isNested(file) && isNested(first) && dirname(first.file) !== dirname(file.path)) continue;
+          if (first && (first.target ?? first.file) === (file.target ?? file.path)) continue;
           if (first && first.file !== file.path) {
             report({
               file: file.path,
@@ -318,7 +329,7 @@ export default [
               message: `This paragraph copies ${first.file}:${first.line}: keep it in one file and link to it, so the two never diverge`,
             });
           } else if (!first) {
-            seen.set(key, { file: file.path, line, role: file.role, path: file.path });
+            seen.set(key, { file: file.path, line, role: file.role, path: file.path, target: file.target });
           }
         }
       }
@@ -329,7 +340,7 @@ export default [
     level: 'warning',
     summary: 'The repository has a `CONTRIBUTING.md` at its root, in `.github/`, or in `docs/`',
     check({ project, report }) {
-      if (!project.contributing) {
+      if (!project.contributing && !project.uncertain.has('contributing')) {
         report({
           file: 'CONTRIBUTING.md',
           line: 1,
@@ -398,7 +409,7 @@ export default [
     summary: 'CONTRIBUTING, or an `AI_POLICY.md` file, has a sentence or a section on contributions made with AI tools: accepted or not, and on which conditions',
     check({ project, report }) {
       const file = project.contributing;
-      if (!file || project.hasAiPolicy) return;
+      if (!file || project.hasAiPolicy || project.uncertain.has('ai')) return;
       const tool = /\b(AI|LLMs?|generative|language models?|coding (agents?|assistants?)|Copilot|ChatGPT|Claude|Codex|Cursor)\b/;
       const stance = /\b(no|not|never|don't|without|disclos\w*|accept\w*|welcome|allow\w*|declin\w*|discourag\w*|reject\w*|refus\w*|forbid\w*|forbidden|ban(ned|s)?|prohibit\w*|polic(y|ies)|accountab\w*|responsib\w*|answers? for|generated|assisted|must (understand|review|verify)|not permitted)\b/i;
       const heading = file.doc.headings.some((item) => /\b(AI|LLMs?|generative|machine[- ]generated)\b/.test(item.plain));
@@ -420,7 +431,7 @@ export default [
     level: 'info',
     summary: 'The repository has an `AGENTS.md` at its root, the instruction file most coding agents read',
     check({ project, report }) {
-      if (!project.agents.some((agent) => agent.path === 'AGENTS.md')) {
+      if (!project.uncertain.has('AGENTS.md') && !project.agents.some((agent) => agent.path === 'AGENTS.md')) {
         report({ file: 'AGENTS.md', line: 1, message: 'No AGENTS.md: add one that points agents to the rules and the checks to run' });
       }
     },
@@ -443,7 +454,7 @@ export default [
         const wanted = file.path === '.claude/CLAUDE.md' ? '@../AGENTS.md' : '@AGENTS.md';
         const pattern = file.path === '.claude/CLAUDE.md' ? /(^|\s)@\.\.\/AGENTS\.md\b/m : /(^|\s)@(\.\/)?AGENTS\.md\b/m;
         if (!pattern.test(file.source)) {
-          const hasShared = project.agents.some((agent) => agent.path === 'AGENTS.md');
+          const hasShared = project.uncertain.has('AGENTS.md') || project.agents.some((agent) => agent.path === 'AGENTS.md');
           report({
             file: file.path,
             line: 1,
@@ -473,6 +484,7 @@ export default [
     summary: 'An `AGENTS.md`, `CLAUDE.md`, or `GEMINI.md` holds at most 200 lines, and an `AGENTS.md` weighs less than 32 KiB with those of its parent folders, the default budget of Codex',
     check({ project, options, report }) {
       const agentsFiles = rootAgents(project).filter((file) => /(^|\/)AGENTS\.md$/.test(file.path));
+      const seen = new Set();
       for (const file of rootAgents(project)) {
         if (!isMainAgentFile(file)) continue;
         if (/(^|\/)AGENTS\.md$/.test(file.path)) {
@@ -484,6 +496,10 @@ export default [
             report({ file: file.path, line: 1, message: `${Math.round(bytes / 1024)} KiB with the AGENTS.md of its parent folders: Codex stops loading instructions beyond 32 KiB by default` });
           }
         }
+        // An alias adds to the loading budget above. Its content only needs one edit.
+        const source = file.target ?? file.path;
+        if (seen.has(source)) continue;
+        seen.add(source);
         if (file.lineCount > options.maxAgentLines) {
           report({
             file: file.path,
@@ -499,7 +515,11 @@ export default [
     level: 'info',
     summary: 'An agent instruction file states its rules plainly: at most three words in capitals such as `IMPORTANT`, `NEVER`, or `MUST`',
     check({ project, options, report }) {
+      const seen = new Set();
       for (const file of rootAgents(project)) {
+        const source = file.target ?? file.path;
+        if (seen.has(source)) continue;
+        seen.add(source);
         const hits = [];
         file.doc.lines.forEach((line, index) => {
           // The marker of a callout, such as `> [!WARNING]`, isn't emphasis.

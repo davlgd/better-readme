@@ -1,8 +1,9 @@
 // Runs the rules against a repository, and applies the configuration and the inline directives.
 
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { ConfigError, validateDocuments } from './documents.mjs';
 import { EDITION } from './edition.mjs';
 import { loadProject } from './project.mjs';
 import content from './rules/content.mjs';
@@ -39,18 +40,24 @@ export const DEFAULT_OPTIONS = {
   wrap: 'none',
 };
 
-export class ConfigError extends Error {}
+export { ConfigError };
 
 /** Reads `.betterreadme.json`, or the file passed with `--config`. */
 export function loadConfig(root, explicitPath) {
   const path = explicitPath ?? join(root, CONFIG_FILE);
+  let entry;
+  try {
+    entry = explicitPath !== undefined ? statSync(path) : lstatSync(path);
+  } catch (error) {
+    if (explicitPath === undefined && error.code === 'ENOENT') return validateConfig({});
+    throw new ConfigError(`Cannot read configuration: ${path}`);
+  }
+  if (!entry.isFile()) throw new ConfigError(`Expected a regular configuration file: ${path}`);
   let text;
   try {
-    if (!statSync(path).isFile()) throw new Error('not a file');
     text = readFileSync(path, 'utf8');
   } catch {
-    if (explicitPath) throw new ConfigError(`Configuration file not found: ${explicitPath}`);
-    return { rules: {}, options: {}, include: [] };
+    throw new ConfigError(`Cannot read configuration: ${path}`);
   }
   let config;
   try {
@@ -67,9 +74,9 @@ export function validateConfig(config, path = 'the configuration') {
   if (!isObject(config)) throw new ConfigError(`${path} must hold a JSON object`);
   for (const key of Object.keys(config)) {
     if (key === '$schema') continue; // editors add it
-    if (!['rules', 'options', 'include'].includes(key)) throw new ConfigError(`Unknown key "${key}" in ${path}: use rules, options, or include`);
+    if (!['rules', 'options', 'include', 'documents'].includes(key)) throw new ConfigError(`Unknown key "${key}" in ${path}: use rules, options, include or documents`);
   }
-  const { rules = {}, options = {}, include = [] } = config;
+  const { rules = {}, options = {}, include = [], documents = [] } = config;
   if (!isObject(rules)) throw new ConfigError(`"rules" must be an object in ${path}`);
   if (!isObject(options)) throw new ConfigError(`"options" must be an object in ${path}`);
   if (!Array.isArray(include) || include.some((entry) => typeof entry !== 'string')) {
@@ -90,17 +97,17 @@ export function validateConfig(config, path = 'the configuration') {
       throw new ConfigError(`Option "${key}" must be a positive integer in ${path}`);
     }
   }
-  return { rules, options, include };
+  return { rules, options, include, documents: validateDocuments(documents, path) };
 }
 
 /**
  * Checks a repository and returns its findings, sorted by file and line.
  * @param {string} root
- * @param {{rules?: Record<string, string>, options?: object, include?: string[]}} [config]
+ * @param {{rules?: Record<string, string>, options?: object, include?: string[], documents?: object[]}} [config]
  */
 export function check(root, config = {}) {
-  const { rules, options: custom, include } = validateConfig(config);
-  const project = loadProject(root, { include });
+  const { rules, options: custom, include, documents } = validateConfig(config);
+  const project = loadProject(root, { include, documents });
   if (project.missingIncludes.length > 0) {
     throw new ConfigError(`"include" names a path that isn't a file or a folder of the repository, or that is a symbolic link: ${project.missingIncludes.join(', ')}`);
   }
@@ -157,7 +164,9 @@ export function check(root, config = {}) {
     formatVersion: 1,
     review: { edition: EDITION, scope: 'readme', file: project.readme?.path ?? null, status: 'unassessed' },
     root: project.root,
+    unavailable: project.unavailable,
     files: project.documents.map((document) => document.path),
+    documents: project.documents.map(({ path, role }) => ({ path, kind: role })),
     taskChecks,
     findings,
     counts,

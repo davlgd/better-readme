@@ -2,9 +2,10 @@
 // manifests declare, and the files it tracks. Rules read this model, never the disk.
 
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync, readdirSync, readlinkSync, statSync } from 'node:fs';
-import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { join, normalize, relative, resolve, sep } from 'node:path';
 
+import { ConfigError, entryAt, internalEntry, isNested } from './documents.mjs';
 import { parseMarkdown } from './markdown.mjs';
 
 // GitHub displays the first README it finds in this order.
@@ -56,49 +57,56 @@ const LICENSE_SIGNATURES = [
   ['EUPL-1.2', /EUROPEAN UNION PUBLIC LICENCE v\. ?1\.2/i],
 ];
 
-function isFile(path) {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false; // missing, broken symbolic link, or unreadable
-  }
-}
-
-function isDir(path) {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function listDir(path) {
+function listDir(path, onError) {
   try {
     return readdirSync(path);
   } catch {
+    onError?.();
     return [];
   }
 }
 
-function findFile(root, dirs, pattern) {
+function findFile(root, dirs, pattern, onUnavailable) {
   for (const dir of dirs) {
-    const name = listDir(join(root, dir)).find((entry) => pattern.test(entry) && isFile(join(root, dir, entry)));
-    if (name) return join(dir, name);
+    const folder = dir ? internalEntry(root, dir) : null;
+    if (folder?.refused || folder?.missing) onUnavailable?.(dir, folder.missing);
+    if (dir && !folder?.entry?.isDirectory()) continue;
+    let names;
+    try {
+      names = readdirSync(join(root, folder?.name ?? ''));
+    } catch {
+      onUnavailable?.(dir || '.');
+      continue;
+    }
+    for (const name of names) {
+      if (!pattern.test(name)) continue;
+      const path = dir ? dir + '/' + name : name;
+      const source = internalEntry(root, path);
+      if (source?.entry?.isFile()) return path;
+      if (source?.refused || source?.missing) onUnavailable?.(path, source.missing);
+    }
   }
   return null;
 }
 
+function readSource(root, path, unavailable, parse = (text) => text) {
+  const source = internalEntry(root, path);
+  if (!source) return null;
+  const value = source.entry?.isFile() ? readText(join(root, source.name)) : null;
+  if (value == null) unavailable.add(path);
+  return value == null ? null : parse(value);
+}
+
 function readText(path) {
   try {
+    if (!path || !lstatSync(path).isFile()) return null;
     return readFileSync(path, 'utf8');
   } catch {
     return null;
   }
 }
 
-function readJson(path) {
-  const text = readText(path);
-  if (text == null) return null;
+function parseObject(text) {
   try {
     const value = JSON.parse(text);
     return value && typeof value === 'object' ? value : null;
@@ -124,30 +132,56 @@ function git(root, args) {
   }
 }
 
-function miseFileTasks(folder, prefix, tasks) {
-  if (!isDir(folder)) return;
-  for (const entry of listDir(folder)) {
-    // A file named `_default` in a folder is the task that carries the name of the folder.
-    if (/^_default(\.[^.]+)?$/.test(entry) && prefix) {
-      tasks.add(prefix.slice(0, -1));
-      continue;
-    }
+function miseFileTasks(root, folder, prefix, tasks, lenient, parents, unavailable, budget) {
+  const location = internalEntry(root, folder);
+  if (!location) return;
+  if (!location.entry?.isDirectory() || parents.has(location.name) || --budget.folders < 0) {
+    unavailable.add(folder);
+    lenient.add('mise');
+    return;
+  }
+  const ancestors = new Set(parents).add(location.name);
+  let names;
+  try {
+    names = readdirSync(join(root, location.name));
+  } catch {
+    unavailable.add(folder);
+    lenient.add('mise');
+    return;
+  }
+  if (!location.name) {
+    unavailable.add(folder);
+    return lenient.add('mise');
+  }
+  for (const entry of names) {
+    const file = location.name + '/' + entry;
+    const source = internalEntry(root, file);
     const name = prefix + entry.replace(/\.[^.]+$/, '');
-    if (isDir(join(folder, entry))) miseFileTasks(join(folder, entry), `${name}:`, tasks);
+    if (source?.entry?.isDirectory()) miseFileTasks(root, file, `${name}:`, tasks, lenient, ancestors, unavailable, budget);
+    else if (!source?.entry?.isFile()) {
+      unavailable.add(file);
+      lenient.add('mise');
+    } else if (/^_default(\.[^.]+)?$/.test(entry) && prefix) tasks.add(prefix.slice(0, -1));
     else tasks.add(name);
   }
 }
 
 /** Collects the task names each task runner of the repository declares. */
-function readCommands(root) {
+function readCommands(root, unavailable) {
   /** @type {Record<string, Set<string>|null>} */
   const commands = { npm: null, make: null, just: null, mise: null, task: null, composer: null, deno: null };
   // Runners whose manifest can declare tasks this scan can't see.
   const lenient = new Set();
 
   const entries = new Set(listDir(root));
+  function source(name, runner) {
+    if (!entries.has(name)) return null;
+    const text = readSource(root, name, unavailable);
+    if (text == null) lenient.add(runner);
+    return text;
+  }
   function manifest(name, runner, field) {
-    const value = readJson(join(root, name));
+    const value = entries.has(name) ? readSource(root, name, unavailable, parseObject) : null;
     const tasks = value?.[field];
     if (!value || Array.isArray(value)) {
       if (entries.has(name)) lenient.add(runner);
@@ -166,7 +200,7 @@ function readCommands(root) {
   // The selected dialect determines which of several build files applies.
   // Case-insensitive volumes must not count one file twice.
   const candidates = ['GNUmakefile', 'makefile', 'Makefile'].filter((name) => entries.has(name));
-  const makefile = candidates.length === 1 ? readText(join(root, candidates[0])) : null;
+  const makefile = candidates.length === 1 ? source(candidates[0], 'make') : null;
   if (candidates.length > 1) lenient.add('make');
   if (makefile != null) {
     commands.make = new Set();
@@ -177,7 +211,7 @@ function readCommands(root) {
     if (/^-?include\s/m.test(makefile) || /^[^\n#:=]*[%$][^\n:=]*:(?!=)/m.test(makefile)) lenient.add('make');
   }
 
-  const justfile = readText(join(root, 'justfile')) ?? readText(join(root, 'Justfile')) ?? readText(join(root, '.justfile'));
+  const justfile = source('justfile', 'just') ?? source('Justfile', 'just') ?? source('.justfile', 'just');
   if (justfile != null) {
     commands.just = new Set();
     for (const match of justfile.matchAll(/^@?([A-Za-z_][A-Za-z0-9_-]*)(?:[ \t]+[^:\n]*)?:(?!=)/gm)) commands.just.add(match[1]);
@@ -185,9 +219,11 @@ function readCommands(root) {
     if (/^(import|mod)\b/m.test(justfile)) lenient.add('just');
   }
 
-  const mise = readText(join(root, 'mise.toml')) ?? readText(join(root, '.mise.toml'));
+  const mise = source('mise.toml', 'mise') ?? source('.mise.toml', 'mise');
   const miseTasks = new Set();
-  for (const dir of ['mise-tasks', '.mise/tasks', '.mise-tasks', '.config/mise/tasks']) miseFileTasks(join(root, dir), '', miseTasks);
+  for (const dir of ['mise-tasks', '.mise/tasks', '.mise-tasks', '.config/mise/tasks']) {
+    miseFileTasks(root, dir, '', miseTasks, lenient, new Set(), unavailable, { folders: 128 });
+  }
   if (mise != null || miseTasks.size > 0) {
     commands.mise = miseTasks;
     for (const match of (mise ?? '').matchAll(/^\[tasks\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_:-]+))\]/gm)) {
@@ -205,7 +241,7 @@ function readCommands(root) {
     if (/^\[task_config\]|^includes\s*=/m.test(mise ?? '')) lenient.add('mise');
   }
 
-  const taskfile = readText(join(root, 'Taskfile.yml')) ?? readText(join(root, 'Taskfile.yaml'));
+  const taskfile = source('Taskfile.yml', 'task') ?? source('Taskfile.yaml', 'task');
   if (taskfile != null) {
     commands.task = new Set();
     const tasks = /^tasks:\s*\n((?:(?:[ \t]+.*|\s*)\n?)*)/m.exec(taskfile);
@@ -231,15 +267,14 @@ function readCommands(root) {
   return { commands, lenient, pkg };
 }
 
-function licenseOfFile(path) {
-  const text = readText(path);
+function licenseOfFile(text) {
   if (!text) return null;
   const head = text.slice(0, 4000);
   return LICENSE_SIGNATURES.find(([, pattern]) => pattern.test(head))?.[0] ?? null;
 }
 
 /** Reads the license and the publication target the manifests declare. */
-function readManifests(root, pkg) {
+function readManifests(root, pkg, unavailable) {
   const declared = [];
   let registry = null;
   let isPrivate = false;
@@ -248,19 +283,19 @@ function readManifests(root, pkg) {
     // "private" only keeps a package off the npm registry: it says nothing about the license.
     if (pkg.private !== true && pkg.name) registry = 'npm';
   }
-  const cargo = readText(join(root, 'Cargo.toml'));
+  const cargo = readSource(root, 'Cargo.toml', unavailable);
   if (cargo != null) {
     const license = /^license\s*=\s*"([^"]+)"/m.exec(cargo);
     if (license) declared.push({ manifest: 'Cargo.toml', license: license[1] });
     if (/^\[package\]/m.test(cargo) && !/^publish\s*=\s*false/m.test(cargo)) registry = 'crates.io';
   }
-  const pyproject = readText(join(root, 'pyproject.toml'));
+  const pyproject = readSource(root, 'pyproject.toml', unavailable);
   if (pyproject != null) {
     const license = /^license\s*=\s*"([^"]+)"/m.exec(pyproject) ?? /^license\s*=\s*\{\s*text\s*=\s*"([^"]+)"/m.exec(pyproject);
     if (license) declared.push({ manifest: 'pyproject.toml', license: license[1] });
     if (/^\[project\]/m.test(pyproject)) registry = 'PyPI';
   }
-  const composer = readJson(join(root, 'composer.json'));
+  const composer = readSource(root, 'composer.json', unavailable, parseObject);
   if (composer && typeof composer.license === 'string') declared.push({ manifest: 'composer.json', license: composer.license });
   if (declared.some(({ license }) => /^(UNLICENSED|proprietary)$/i.test(license.trim()))) isPrivate = true;
   return { declared, registry, isPrivate };
@@ -307,40 +342,77 @@ function listFiles(root) {
   return { files, fromGit: false };
 }
 
+function documentSource(root, path) {
+  path = path.split(sep).join('/');
+  const result = internalEntry(root, path);
+  if (!result?.entry?.isFile()) return null;
+  return { target: result.name === path ? null : result.name, symlink: result.symlink };
+}
+
 function loadDocument(root, path, role) {
-  const absolute = join(root, path);
-  if (!isFile(absolute)) return null;
-  let symlink = null;
-  try {
-    if (lstatSync(absolute).isSymbolicLink()) symlink = readlinkSync(absolute);
-  } catch {
-    return null;
-  }
-  const source = readText(absolute);
+  const location = documentSource(root, path);
+  if (!location) return null;
+  const { target, symlink } = location;
+  const source = readText(join(root, target ?? path));
   if (source == null) return null;
   const doc = parseMarkdown(source);
   // A final newline doesn't start a line.
   const lineCount = doc.lines.length - (doc.lines.at(-1) === '' ? 1 : 0);
-  const target = symlink ? relative(root, resolve(dirname(absolute), symlink)) : null;
   return { path, role, source, symlink, target, alias: false, bytes: Buffer.byteLength(source), lineCount, doc };
 }
 
 /**
  * Builds the model of a repository.
  * @param {string} root
- * @param {{include?: string[]}} [options]
+ * @param {{include?: string[], documents?: object[]}} [options]
  */
 export function loadProject(root, options = {}) {
   root = resolve(root);
   const { files, fromGit } = listFiles(root);
 
-  const readmePath = findFile(root, README_DIRS, /^readme(\.(md|markdown|mdown))?$/i);
-  const otherReadme = readmePath ? null : findFile(root, README_DIRS, /^readme\.(rst|txt|adoc|asciidoc|org)$/i);
-  const contributingPath = findFile(root, CONTRIBUTING_DIRS, /^contributing(\.(md|markdown))?$/i);
+  const unavailable = new Set();
+  const uncertain = new Set();
+  const track = (role) => (path, missing = false) => {
+    unavailable.add(path);
+    if (!missing) uncertain.add(role);
+  };
+  const readmePath = findFile(root, README_DIRS, /^readme(\.(md|markdown|mdown))?$/i, track('readme'));
+  const otherReadme = readmePath ? null : findFile(root, README_DIRS, /^readme\.(rst|txt|adoc|asciidoc|org)$/i, track('readme'));
+  const contributingPath = findFile(root, CONTRIBUTING_DIRS, /^contributing(\.(md|markdown))?$/i, track('contributing'));
+  const policyDirs = ['', '.github', 'docs'];
+  const hasSecurityPolicy = Boolean(findFile(root, policyDirs, /^security(\.(md|txt))?$/i, track('security')));
+  const hasAiPolicy = Boolean(findFile(root, policyDirs, /^ai[-_](policy|usage|contributions?)(\.md)?$/i, track('ai')));
 
-  const agentPaths = ROOT_AGENT_FILES.filter((file) => isFile(join(root, file)));
+  const agentPaths = ROOT_AGENT_FILES.filter((file) => {
+    const location = internalEntry(root, file);
+    if (location?.refused || location?.missing) track(file)(file, location.missing);
+    return location?.entry?.isFile();
+  });
+  const ruleDirs = [...AGENT_RULE_DIRS];
+  const isRuleFile = (path) => ruleDirs.some(([dir, pattern]) => path.startsWith(`${dir}/`) && pattern.test(path));
+  const unlisted = [];
+  // The listing includes files under the real folder, even when the
+  // instruction directory or its parent is an alias.
   for (const [dir, pattern] of AGENT_RULE_DIRS) {
-    for (const file of files) if (file.startsWith(`${dir}/`) && pattern.test(file)) agentPaths.push(file);
+    const folder = internalEntry(root, dir);
+    if (folder?.refused || folder?.missing) unavailable.add(dir);
+    if (!folder?.entry?.isDirectory()) continue;
+    if (!folder.name || dir.startsWith(folder.name + '/')) {
+      // A recursive alias must not reclassify a whole tree as instructions.
+      unavailable.add(dir);
+      continue;
+    }
+    // A real directory may be missing from the listing because it is unreadable.
+    listDir(join(root, folder.name), () => unavailable.add(dir));
+    if (folder.name !== dir) ruleDirs.push([folder.name, pattern]);
+    const prefix = folder.name + '/';
+    let found = false;
+    for (const file of files) {
+      if (!file.startsWith(prefix) || !pattern.test(file)) continue;
+      agentPaths.push(dir + '/' + file.slice(prefix.length));
+      found = true;
+    }
+    if (!found && dir !== folder.name) unlisted.push({ dir, prefix, pattern });
   }
   for (const file of files) {
     if (NESTED_AGENT_FILE.test(file) && file.includes('/') && !FOREIGN_DIR.test(file) && !agentPaths.includes(file)) agentPaths.push(file);
@@ -349,33 +421,26 @@ export function loadProject(root, options = {}) {
   const guidePaths = [];
   const missingIncludes = [];
   for (const entry of options.include ?? []) {
-    const path = normalize(entry).replace(/\/$/, '');
-    const absolute = resolve(root, path);
-    let isLink = false;
-    try {
-      isLink = lstatSync(absolute).isSymbolicLink();
-    } catch {
-      // missing: reported below
-    }
-    // A symbolic link can lead out of the repository: it's refused like a path that doesn't exist.
-    if (isLink || (absolute !== root && !absolute.startsWith(root + sep)) || (!isDir(absolute) && !isFile(absolute))) {
+    const path = normalize(entry).split(sep).join('/').replace(/\/$/, '');
+    const info = path === '.' ? lstatSync(realpathSync(root)) : entryAt(root, path, true);
+    if (!info || (!info.isDirectory() && !info.isFile())) {
       missingIncludes.push(entry);
-    } else if (isDir(join(root, path))) {
+    } else if (info.isDirectory()) {
       // A folder is read with its subfolders: skills live one level down, in `skills/<name>/SKILL.md`.
       const walk = (dir, depth) => {
-        for (const name of listDir(join(root, dir))) {
-          const entry = join(dir, name);
-          // A symbolic link can loop, or lead to another repository: the walk doesn't follow it.
-          let link = true;
+        for (const name of listDir(join(root, dir), () => unavailable.add(dir))) {
+          const entry = dir === '.' ? name : dir + '/' + name;
+          let info;
           try {
-            link = lstatSync(join(root, entry)).isSymbolicLink();
+            info = lstatSync(join(root, entry));
           } catch {
-            // unreadable: skipped like a link
+            unavailable.add(entry);
+            continue;
           }
-          if (link) continue;
-          if (isDir(join(root, entry))) {
+          if (info.isSymbolicLink()) continue;
+          if (info.isDirectory()) {
             if (depth < 4 && !SKIPPED_DIRS.has(name)) walk(entry, depth + 1);
-          } else if (/\.(md|markdown)$/i.test(name)) {
+          } else if (/\.(md|markdown)$/i.test(name) || isRuleFile(entry)) {
             guidePaths.push(entry);
           }
         }
@@ -391,30 +456,106 @@ export function loadProject(root, options = {}) {
     if (!path || documents.has(path)) return;
     const document = loadDocument(root, path, role);
     if (document) documents.set(path, document);
+    else {
+      const location = internalEntry(root, path);
+      if (location) track(role === 'agent' ? path : role)(path, location.missing);
+    }
   };
   add(readmePath, 'readme');
   add(contributingPath, 'contributing');
   agentPaths.forEach((path) => add(path, 'agent'));
+  const reservedPaths = new Set([...ROOT_AGENT_FILES, ...documents.keys()]);
+  for (const { target } of documents.values()) if (target) reservedPaths.add(target);
+  const reservedInstruction = (path) => /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/i.test(path)
+    || isRuleFile(path);
+  for (const { path, kind } of options.documents ?? []) {
+    const reserved = reservedPaths.has(path) || reservedInstruction(path)
+      || /^(?:(?:docs|\.github)\/)?(?:readme|contributing)\.(?:md|markdown)$/i.test(path);
+    if (reserved) throw new ConfigError(`${path} already has a documentation role`);
+    if (!entryAt(root, path)?.isFile()) throw new ConfigError(`Expected a local Markdown file for ${kind}: ${path}`);
+    add(path, kind);
+    if (!documents.has(path)) throw new ConfigError(`Cannot read ${kind}: ${path}`);
+  }
   // A skill is an instruction file too, and so is an agent file of a folder that is skipped by default: once named, both get the rules of agent files.
-  guidePaths.forEach((path) => add(path, /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/.test(path) ? 'agent' : 'guide'));
+  const isAgentGuide = (path) => /(^|\/)(SKILL|AGENTS|AGENTS\.override|CLAUDE|GEMINI)\.md$/.test(path)
+    || isRuleFile(path);
+  guidePaths.forEach((path) => add(path, isAgentGuide(path) ? 'agent' : 'guide'));
+  for (const { dir, prefix, pattern } of unlisted) {
+    if (![...documents.keys()].some((path) => path.startsWith(prefix) && pattern.test(path))) unavailable.add(dir);
+  }
   // A symbolic link to a file that is checked anyway is an alias: it's read once.
-  for (const document of documents.values()) document.alias = Boolean(document.target && documents.has(document.target));
+  for (const document of documents.values()) {
+    // A guide must never replace the stricter checks of an instruction file.
+    const target = document.target && documents.get(document.target);
+    if (!target || target.role !== document.role) continue;
+    // A root instruction that points into a component still needs its own
+    // task checks. Other shared instructions use the target's relative links.
+    document.alias = isNested(document) || !isNested(target);
+  }
 
-  const { commands, lenient, pkg } = readCommands(root);
-  const manifests = readManifests(root, pkg);
-  const licenseFiles = listDir(root).filter((entry) => LICENSE_FILE.test(entry) && !CODE_EXTENSION.test(entry) && isFile(join(root, entry)));
-  if (isDir(join(root, 'LICENSES'))) licenseFiles.push('LICENSES');
+  const { commands, lenient, pkg } = readCommands(root, unavailable);
+  const manifests = readManifests(root, pkg, unavailable);
+  // A refused manifest may contain the project's only declaration that
+  // its code is proprietary. A known missing target cannot contain it.
+  for (const name of ['package.json', 'Cargo.toml', 'pyproject.toml', 'composer.json']) {
+    if (unavailable.has(name) && !internalEntry(root, name)?.missing) uncertain.add('manifest');
+  }
+  const licenseFiles = [];
+  const licenseFamilies = [];
+  let incompleteLicenses = false;
+  for (const name of listDir(root)) {
+    if (!LICENSE_FILE.test(name) || CODE_EXTENSION.test(name)) continue;
+    const source = internalEntry(root, name);
+    if (source?.entry?.isFile()) {
+      licenseFiles.push(name);
+      const text = readText(join(root, source.name));
+      if (text == null) {
+        incompleteLicenses = true;
+        unavailable.add(name);
+      }
+      const family = licenseOfFile(text);
+      if (family) licenseFamilies.push(family);
+    } else if (source?.refused || source?.missing) {
+      if (source.refused) incompleteLicenses = true;
+      unavailable.add(name);
+    }
+  }
+  const licenses = internalEntry(root, 'LICENSES');
+  if (licenses?.entry?.isDirectory()) licenseFiles.push('LICENSES');
+  if (licenses?.refused || licenses?.missing) {
+    if (licenses.refused) incompleteLicenses = true;
+    unavailable.add('LICENSES');
+  }
 
   // Names of each folder, as written on disk: macOS and Windows ignore the case, Linux and GitHub don't.
   const listings = new Map();
   const exists = (path) => {
     const absolute = resolve(root, path);
     if (absolute !== root && !absolute.startsWith(root + sep)) return null; // outside the repository
+    const key = relative(root, absolute).split(sep).join('/');
+    const unknown = () => {
+      unavailable.add(key);
+      return null;
+    };
     let current = root;
     for (const segment of relative(root, absolute).split(sep).filter(Boolean)) {
-      if (!listings.has(current)) listings.set(current, new Set(listDir(current)));
+      if (!listings.has(current)) {
+        try {
+          listings.set(current, new Set(readdirSync(current)));
+        } catch (error) {
+          return ['ENOENT', 'ENOTDIR'].includes(error.code) ? false : unknown();
+        }
+      }
       if (!listings.get(current).has(segment)) return false;
       current = join(current, segment);
+      try {
+        if (lstatSync(current).isSymbolicLink()) {
+          const source = internalEntry(root, key);
+          return source?.refused ? unknown() : Boolean(source?.entry);
+        }
+      } catch {
+        return unknown();
+      }
     }
     return true;
   };
@@ -432,25 +573,35 @@ export function loadProject(root, options = {}) {
       return [...documents.values()].filter((document) => document && document.role !== 'linked');
     },
     missingIncludes,
+    get unavailable() {
+      return [...unavailable];
+    },
     readmes: ['.github', ''].map((dir) => findFile(root, [dir], /^readme(\.(md|markdown|mdown|rst|txt|adoc))?$/i)).filter(Boolean),
     contributings: CONTRIBUTING_DIRS.map((dir) => findFile(root, [dir], /^contributing(\.(md|markdown))?$/i)).filter(Boolean),
     licenseFiles,
-    licenseFamilies: licenseFiles.map((file) => licenseOfFile(join(root, file))).filter(Boolean),
+    incompleteLicenses,
+    licenseFamilies: incompleteLicenses ? [] : licenseFamilies,
     declaredLicenses: manifests.declared,
     isPrivate: manifests.isPrivate,
     registry: manifests.registry,
     github: githubSlug(root, pkg),
     // Names under which a reader may have cloned the repository.
     names: new Set([root.split(sep).pop(), pkg?.name, githubSlug(root, pkg)?.split('/')[1]].filter((name) => typeof name === 'string' && name).map((name) => name.toLowerCase())),
-    hasSecurityPolicy: Boolean(findFile(root, ['', '.github', 'docs'], /^security(\.(md|txt))?$/i)),
-    hasAiPolicy: Boolean(findFile(root, ['', '.github', 'docs'], /^ai[-_](policy|usage|contributions?)(\.md)?$/i)),
+    hasSecurityPolicy,
+    hasAiPolicy,
+    uncertain,
     commands,
     lenientRunners: lenient,
     pkg,
     files: new Set(files),
     committed: fromGit ? (git(root, ['ls-files', '-z'])?.split('\0').filter(Boolean) ?? null) : null,
     exists,
-    isDirectory: (path) => exists(path) === true && isDir(resolve(root, path)),
+    isDirectory(path) {
+      const present = exists(path);
+      if (present !== true) return present === null;
+      const location = internalEntry(root, relative(root, resolve(root, path)).split(sep).join('/'));
+      return Boolean(location?.entry?.isDirectory());
+    },
     /** Tells whether Git ignores a path, which then holds generated or local files. */
     isIgnored(path) {
       if (!fromGit) return false;
@@ -463,8 +614,12 @@ export function loadProject(root, options = {}) {
     },
     /** Loads another Markdown file of the repository, to check the anchors a link targets. */
     document(path) {
-      const key = relative(root, resolve(root, path));
-      if (!documents.has(key)) documents.set(key, loadDocument(root, key, 'linked'));
+      const key = relative(root, resolve(root, path)).split(sep).join('/');
+      if (!documents.has(key)) {
+        const target = loadDocument(root, key, 'linked');
+        if (!target && exists(key) === true) unavailable.add(key);
+        documents.set(key, target);
+      }
       return documents.get(key);
     },
   };

@@ -23,7 +23,7 @@ export default [
     level: 'error',
     summary: 'The repository has a Markdown README at its root, in `.github/`, or in `docs/`: a README in another markup is reported as an `info`, since it isn\'t read',
     check({ project, report }) {
-      if (project.readme) return;
+      if (project.readme || project.uncertain.has('readme')) return;
       const message = project.otherReadme
         ? `${project.otherReadme} isn't Markdown: Better README only checks Markdown READMEs`
         : 'No README found: add a README.md at the root of the repository';
@@ -140,7 +140,7 @@ export default [
             message: `No link to ${project.contributing.path}: contributors and agents start from the README`,
           });
         }
-      } else if (!headings.some((heading) => /contribut/i.test(heading.plain))) {
+      } else if (!project.uncertain.has('contributing') && !headings.some((heading) => /contribut/i.test(heading.plain))) {
         report({
           file: readme.path,
           line: 1,
