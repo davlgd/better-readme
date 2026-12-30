@@ -1,5 +1,5 @@
 // Paths in configuration and reports use slashes, independent of the host.
-import { lstatSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, readlinkSync, realpathSync } from './files.mjs';
 import { isAbsolute, join, sep } from 'node:path';
 
 export class ConfigError extends Error {}

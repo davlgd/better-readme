@@ -176,6 +176,8 @@ It compares paths with their letter case, as GitHub and Linux do, even on a syst
 
 A host route to a named revision, such as `/owner/name/blob/ref/file`, needs separate verification. The checker skips recognized `blob`, `tree` and `raw` routes when it can identify the project. Without a matching identity, the checker treats these paths as local and can report them as missing.
 
+Directory checks use the `origin` remote when available and otherwise read the `repository` field of the root `package.json`. Comparisons use only that field. The checker accepts `owner/name` and `github:owner/name` as shorthand in the manifest. A remote with a short name could point to a local directory, so use a full URL there.
+
 ### Consistency with the repository
 
 | Rule | Level | Requirement |
@@ -316,6 +318,8 @@ Instruction files are an attack surface: published attacks hide instructions in 
 
 - A negative verb that runs up to it, as in "never use"
 - A word such as "forbidden", right before or after it
+
+A comparison checks the body of a reported hidden comment or private key as well as its first line. Replacing the body can introduce a new finding. The checker uses a fingerprint internally and omits the body and fingerprint from the comparison details.
 
 **Secrets.** `security/secret` judges each value of a line, so a placeholder doesn't hide a real one. It accepts a value that is visibly fake, and the default credentials of a local or internal service.
 

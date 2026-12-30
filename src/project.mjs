@@ -1,11 +1,11 @@
 // Discovers what a repository contains: its documentation files, the commands its
 // manifests declare, and the files it tracks. Rules read this model, never the disk.
 
-import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { currentTree, lstatSync, readFileSync, readdirSync, realpathSync } from './files.mjs';
 import { dirname, join, normalize, relative, resolve, sep } from 'node:path';
 
 import { ConfigError, entryAt, internalEntry, isNested } from './documents.mjs';
+import { git } from './git.mjs';
 import { readInterfaces } from './interfaces.mjs';
 import { readHistory } from './history.mjs';
 import { parseMarkdown } from './markdown.mjs';
@@ -119,23 +119,6 @@ function parseObject(text) {
   }
 }
 
-// The configuration of a repository can name programs that Git runs, such as a file system
-// monitor or hooks: every call turns them off, so reading a repository never runs its code.
-const SAFE_GIT = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.untrackedCache=false'];
-
-function git(root, args) {
-  try {
-    return execFileSync('git', [...SAFE_GIT, '-C', root, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      maxBuffer: 256 * 1024 * 1024,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
-    });
-  } catch {
-    return null; // not a Git repository, or Git isn't installed
-  }
-}
-
 function miseFileTasks(root, folder, prefix, tasks, lenient, parents, unavailable, budget) {
   const location = internalEntry(root, folder);
   if (!location) return;
@@ -179,6 +162,10 @@ function readCommands(root, unavailable, scope = '.') {
   const commands = { npm: null, make: null, just: null, mise: null, task: null, composer: null, deno: null };
   // Runners whose manifest can declare tasks this scan can't see.
   const lenient = new Set();
+  // A component may be absent from one revision. Do not query each possible
+  // manifest in a missing scope or borrow the parent project's declarations.
+  const tree = currentTree();
+  if (tree && scope !== '.' && !tree.directories.has(scope)) return { commands, lenient, pkg: null };
 
   const entries = new Set(listDir(join(root, scope), () => {
     unavailable.add(scope);
@@ -311,13 +298,21 @@ function readManifests(root, pkg, unavailable) {
 /** Returns the `owner/name` of the GitHub repository, from the Git remote or the manifest. */
 function githubSlug(root, pkg) {
   const manifest = typeof pkg?.repository === 'string' ? pkg.repository : pkg?.repository?.url;
-  const url = git(root, ['remote', 'get-url', 'origin'])?.trim() || manifest;
-  const match = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(url ?? '');
+  const remote = currentTree() ? null : git(root, ['remote', 'get-url', 'origin'])?.trim();
+  const url = remote || manifest;
+  if (typeof url !== 'string') return null;
+  // Only a manifest can use package shorthand. A remote with the same
+  // spelling may just name a local directory.
+  const full = /^(?:[a-z][\w+.-]*:\/\/)?(?:[^/\s@]+@)?github\.com[:/]([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
+  const short = /^(?:github:)?([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
+  const match = full.exec(url) ?? (remote ? null : short.exec(url));
   return match ? `${match[1]}/${match[2]}`.toLowerCase() : null;
 }
 
 /** Lists the files of the repository that Git doesn't ignore, or walks the tree without Git. */
 function listFiles(root, unavailable) {
+  const tree = currentTree();
+  if (tree) return { files: [...tree.entries.keys()], fromGit: true, tree };
   const out = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
   if (out != null) {
     // The index still lists paths deleted from the working directory.
@@ -656,6 +651,7 @@ export function loadProject(root, options = {}) {
       if (!listings.get(current).has(segment)) return false;
       current = join(current, segment);
       try {
+        if (current !== absolute && listing.tree?.entries.get(relative(root, current).split(sep).join('/'))?.mode === '160000') return null;
         if (lstatSync(current).isSymbolicLink()) {
           const source = internalEntry(root, key);
           return source?.refused ? unknown() : Boolean(source?.entry);
@@ -731,7 +727,7 @@ export function loadProject(root, options = {}) {
     registry: manifests.registry,
     github: slug,
     // Names under which a reader may have cloned the repository.
-    names: new Set([root.split(sep).pop(), pkg?.name, slug?.split('/')[1]].filter((name) => typeof name === 'string' && name).map((name) => name.toLowerCase())),
+    names: new Set([!listing.tree && root.split(sep).pop(), pkg?.name, slug?.split('/')[1]].filter((name) => typeof name === 'string' && name).map((name) => name.toLowerCase())),
     hasSecurityPolicy,
     hasAiPolicy,
     uncertain,
@@ -751,7 +747,7 @@ export function loadProject(root, options = {}) {
     lenientRunners: lenient,
     pkg,
     files: new Set(files),
-    committed: fromGit ? (git(root, ['ls-files', '-z'])?.split('\0').filter(Boolean) ?? null) : null,
+    committed: listing.tree ? files : fromGit ? (git(root, ['ls-files', '-z'])?.split('\0').filter(Boolean) ?? null) : null,
     exists,
     isDirectory(path) {
       const present = exists(path);
@@ -761,6 +757,9 @@ export function loadProject(root, options = {}) {
     },
     /** Tells whether Git ignores a path, which then holds generated or local files. */
     isIgnored(path, directory = false) {
+      // A revision has no worktree for ignore lookups. Skip speculative
+      // inline paths in comparisons. Relative links still use the full tree.
+      if (listing.tree) return true;
       if (!fromGit) return listing.ignored(path, directory);
       // One call lists what Git ignores, as files and as whole folders.
       ignored ??= (git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']) ?? '').split('\0').filter(Boolean);

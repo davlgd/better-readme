@@ -1,6 +1,6 @@
 // Named groups keep default documents and their instruction roles. The
 // scope, version and labels can leave task, path and copy checks open.
-import { lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync } from './files.mjs';
 import { join } from 'node:path';
 
 import { ConfigError, entryAt, localPath } from './documents.mjs';
@@ -13,7 +13,7 @@ const KEYS = ['name', 'paths', 'exclude', 'scope', 'language', 'platform', 'vers
 const label = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9.+_-]{0,95}$/.test(value);
 const paths = (list) => Array.isArray(list) && list.every((path) => path === '.' || localPath(path));
 export const ruleText = (path) => /(?:^|\/)\.(?:cursorrules|windsurfrules)$|(?:^|\/)\.cursor\/rules\/.+\.mdc$/i.test(path);
-const selectable = (path) => /\.(md|markdown)$/i.test(path) || ruleText(path);
+export const selectable = (path) => /\.(md|markdown)$/i.test(path) || ruleText(path);
 const under = (file, folder) => folder === '.' || file === folder || file.startsWith(folder + '/');
 
 // A default document can also be a link to a selected entry in the same
@@ -40,7 +40,7 @@ export function validateGroups(groups, source) {
   return groups;
 }
 
-export function selectGroups(root, groups, { files, fromGit, ignored }, unavailable) {
+export function selectGroups(root, groups, { files, fromGit, ignored, tree }, unavailable) {
   const named = new Map(groups.map(({ name, paths }) => [name, new Set(paths)]));
   const skippedPaths = [];
   const unmatchedExclusions = [];
@@ -65,7 +65,7 @@ export function selectGroups(root, groups, { files, fromGit, ignored }, unavaila
   let remaining = MAX_ENTRIES;
   for (const group of groups) {
     const { name, scope, exclude = [] } = group;
-    if (scope && scope !== '.' && !entryAt(root, scope)?.isDirectory()) {
+    if (!tree && scope && scope !== '.' && !entryAt(root, scope)?.isDirectory()) {
       throw new ConfigError(`Group ${name} needs a local directory as its scope: ${scope}`);
     }
     const unmatched = new Set(exclude);

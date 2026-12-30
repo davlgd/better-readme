@@ -1,0 +1,76 @@
+# Copy into a trusted workflow after reviewing the checker revision.
+name: Documentation changes
+on: pull_request
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Fetch the subject with both revisions
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: subject
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the trusted checker separately
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: davlgd/better-readme
+          # Replace this release tag with its reviewed full commit id.
+          ref: '0.7.0'
+          path: checker
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check new documentation findings
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base=$(git -C subject merge-base "$BASE_SHA" "$HEAD_SHA") || exit 2
+          report="$RUNNER_TEMP/comparison.json"
+          status=0
+          node checker/bin/betterreadme.mjs --base "$base" --head "$HEAD_SHA" \
+            --only-new --format json subject > "$report" || status=$?
+          if [ "$status" -gt 1 ]; then
+            echo "Comparison unavailable. Check the trusted inputs and local history." >&2
+            exit 2
+          fi
+          node - "$report" <<'SUMMARY'
+          try {
+            const report = JSON.parse(require('node:fs').readFileSync(process.argv[2], 'utf8'));
+            const { comparison: c, interfaces } = report;
+            const size = (list) => {
+              if (!Array.isArray(list)) throw new Error();
+              return list.length;
+            };
+            if (c.status !== 'complete' || typeof c.configuration.changed !== 'boolean') throw new Error();
+            const counts = {
+              new: c.counts.new,
+              existing: c.counts.existing,
+              resolved: c.counts.resolved,
+              indeterminate: c.counts.indeterminate,
+              'unavailable inventories': interfaces.filter((entry) => entry.status !== 'available').length,
+              'lost checks': size(c.coverage.lost),
+              'new unread ranges': size(c.coverage.unread),
+              'skipped in head': c.coverage.head.skipped,
+              'ignore files changed': size(c.configuration.ignores),
+              'changed role': size(c.selection.reclassified),
+              'left selection': size(c.selection.removed),
+              'unavailable in head': size(c.selection.unavailable.head),
+            };
+            if (Object.values(counts).some((n) => !Number.isSafeInteger(n) || n < 0)) throw new Error();
+            for (const [name, count] of Object.entries(counts)) console.log(name, count);
+            console.log('policy file changed', c.configuration.changed);
+          } catch {
+            console.error('Cannot read the comparison report.');
+            process.exit(2);
+          }
+          SUMMARY
+          exit "$status"
