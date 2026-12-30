@@ -10,7 +10,8 @@ This skill makes the entry documents of a repository useful to four readers: use
 
 - [`RULES.md`](./RULES.md): the rules, with their identifiers, their reasons, and their sources
 - [`bin/betterreadme.mjs`](./bin/betterreadme.mjs): the checker, which needs Node.js 22 or later and no dependency
-- [`templates/`](./templates/): the outline of each file, with the rules each section answers
+- [Writing guide](./guide/readme.md) and [edition checklist](./editions/0.2.0/README.md) for a scoped review
+- [`templates/`](./templates/): annotated outlines and a [minimal README](./templates/minimal-readme.md) with visible prompts to replace
 
 Paths in this file are relative to the folder that holds it. The working directory is the repository to check, not this folder. Before you run the checker, build its absolute path from the path of this file.
 
@@ -20,6 +21,7 @@ The other files of this folder are for the contributors of Better README, such a
 
 | The user asks to                             | Do                                                                 |
 | -------------------------------------------- | ------------------------------------------------------------------ |
+| Assess one README | [Review the named document](#help-a-maintainer-assess-a-readme) |
 | Review or audit the documentation            | [Audit](#audit), then report without changing a file               |
 | Fix or improve existing files                | [Audit](#audit), then [fix](#fix)                                  |
 | Write a file the repository doesn't have yet | [Investigate](#investigate), [write](#write), then [audit](#audit) |
@@ -69,7 +71,7 @@ Read the principles and the "What belongs where" table of [`RULES.md`](./RULES.m
 1. Write the README for a reader who has never heard of the project
 2. Write CONTRIBUTING for a reader who wants to change the project
 3. Write `AGENTS.md` last, with only what an agent can't find in the two others or in the code
-4. Remove every section of the outline that has nothing true to say, and every comment of the outline
+4. Replace visible prompts with project details. Remove comments and sections that have nothing true to say
 5. Follow the conventions of the existing files: their language, their heading style, and their line wrapping
 
 Each file has its job:
@@ -136,3 +138,7 @@ A documented task that doesn't exist may be a missing task: that's a finding abo
 Run the checker again after the fixes. The work is done when you explained every remaining finding to the user, with the decision it waits for. A missing license keeps the exit code at `1`: that's the right result until the maintainers decide.
 
 Then report what you changed, what remains, and why.
+
+## Help a maintainer assess a README
+
+Use the [guide](./guide/readme.md) to identify the reader and the first result. Apply the [edition checklist](./editions/0.2.0/README.md) to one named document at a stated revision. Record every requirement as met with evidence, inapplicable with a reason, a departure, or unknown with the evidence still needed. Leave the conclusion and any badge to the maintainer. A passing check cannot supply that decision.

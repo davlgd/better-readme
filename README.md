@@ -4,6 +4,8 @@ Better README helps maintainers and their coding agents write the README, CONTRI
 
 These files have four readers: users, developers, contributors, and coding agents.
 
+Start with the [writing guide](./guide/readme.md) or the [minimal outline](./templates/minimal-readme.md). To share your review, use the [versioned checklist and local badge](./editions/0.2.0/README.md).
+
 The project provides:
 
 - [`RULES.md`](./RULES.md): 55 rules a script checks, and 27 rules to review by hand
@@ -13,9 +15,9 @@ The project provides:
 
 ## Status
 
-Better README is at version 0.1.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
+Better README is at version 0.2.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
 
-It has no automatic fix, no hook, and no action for a continuous integration service.
+The checker is read-only. The [test workflow](./.github/workflows/test.yml) runs the suite and checks this repository.
 
 ## What it adds, and what it doesn't
 
@@ -37,7 +39,7 @@ The other checked rules overlap with tools that do more:
 
 They're here so that one command gives a first answer without a toolchain. Keep these tools when a project has them. [`RULES.md`](./RULES.md#out-of-scope) lists what Better README leaves to them.
 
-The checker reads the form of a command and never runs it. It can't tell whether a sentence is true. A repository that passes is free of the mistakes a script can see: that doesn't make it well documented.
+The checker reads the form of a command and never runs it. It can't tell whether a sentence is true. A pass means no active finding reached the selected threshold. Review the content separately.
 
 On ten repositories tried during the reviews, the rules that compare text and repository found little. Most findings were about missing files and sections.
 
@@ -64,7 +66,7 @@ Run the checker from this folder. With a dot, it checks Better README itself:
 node bin/betterreadme.mjs .
 ```
 
-This run reads the README, CONTRIBUTING, `AGENTS.md`, and `SKILL.md`. It leaves out `RULES.md`, the outlines, and `research/`, which quote what the rules forbid.
+Look for zero errors and zero warnings in the final summary. This run reads the README, CONTRIBUTING, `AGENTS.md`, `SKILL.md`, the writing guide and the edition documents. It leaves out `RULES.md`, the outlines, and `research/`, which quote what the rules forbid.
 
 Replace the dot with the path of another repository to check it. The checker prints the findings by file, with their line, their level, and their rule. For example, for a repository with three problems:
 
@@ -97,9 +99,10 @@ A first run on an existing repository reports what it lacks before what's wrong 
 | `--fail-on warning` | Sets the lowest level that fails the run: `error`, the default, `warning`, or `info` |
 | `--config ci.json` | Reads the configuration from this file, relative to the current folder |
 | `--list-rules` | Prints every checked rule with its default level |
+| `--edition 0.2.0` | Selects the bundled README checklist, available with `--list-rules --format json`. Other editions are rejected offline. |
 | `--version` | Prints the version |
 
-Without `--config`, the checker reads the `.betterreadme.json` of the checked repository. With `--format json`, `--list-rules` also prints the reviewed rules and the options.
+Without `--config`, the checker reads the `.betterreadme.json` of the checked repository. With `--format json`, `--list-rules` also prints the reviewed rules, the options and the edition checklist.
 
 The exit code tells the result:
 
@@ -107,9 +110,13 @@ The exit code tells the result:
 - `1`: a finding reaches it
 - `2`: the invocation or the configuration is wrong, or the checker itself fails
 
-In a continuous integration job, run the checker with `--fail-on warning` to block a change that adds one.
+In a continuous integration job, run the checker with `--fail-on warning` to fail on any warning or error, including existing ones.
 
-The JSON report holds the version of the checker, the files it read, and the findings. Each finding has a `rule`, a `level`, a `file`, a `line`, and a `message`. A finding about a missing file names the file to create, with line 1.
+The JSON report identifies the format with `formatVersion` and the checker with `version`. Its `review` field names the edition, scope and selected README. The status stays `unassessed` because the decision belongs to a reviewer. Use `--list-rules --format json` for the checklist.
+
+See [task evidence](./RULES.md#consistency-with-the-repository) in `taskChecks` for skipped tasks and their reasons.
+
+The report also lists the files read, the findings and their counts by level. Each finding has a `rule`, a `level`, a `file`, a `line`, and a `message`. A finding about a missing file names the file to create, with line 1.
 
 ### Use it from a coding agent
 
