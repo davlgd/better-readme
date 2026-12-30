@@ -1,6 +1,6 @@
 ---
 name: better-readme
-description: Write, audit, or fix the README, CONTRIBUTING, and AGENTS.md files of a software repository, with rules a script checks and rules to review by hand. Use when the user asks to create, improve, review, or lint a README, contribution guidelines, issue or pull request drafts, or agent instruction files such as AGENTS.md or CLAUDE.md, or to make a repository ready for contributors and coding agents.
+description: Write, audit, or fix the README, CONTRIBUTING, and AGENTS.md files of a software repository, with rules a script checks and rules to review by hand. Use when the user asks to create, improve, review, or lint a README, contribution guidelines, issue or pull request drafts, changelogs, release notes, migrations, or agent instruction files such as AGENTS.md or CLAUDE.md, or to make a repository ready for contributors and coding agents.
 compatibility: The checker needs Node.js 22 or later. Without it, apply the rules of RULES.md by hand.
 ---
 
@@ -12,7 +12,8 @@ This skill makes the entry documents of a repository useful to four readers: use
 - [`bin/betterreadme.mjs`](./bin/betterreadme.mjs): the checker, which needs Node.js 22 or later and no dependency
 - [Writing guide](./guide/readme.md) and [edition checklist](./editions/0.2.0/README.md) for a scoped review
 - [Contribution guide](./guide/contributions.md) for questions, reports and changes
-- [`templates/`](./templates/) with annotated outlines, a [minimal README](./templates/minimal-readme.md), issue forms and pull request forms
+- [Release guide](./guide/releases.md) for change histories, release highlights and migrations
+- [`templates/`](./templates/) with annotated outlines, a [minimal README](./templates/minimal-readme.md), contribution forms and release templates
 
 Paths in this file are relative to the folder that holds it. The working directory is the repository to check, not this folder. Before you run the checker, build its absolute path from the path of this file.
 
@@ -22,6 +23,7 @@ The other files of this folder are for the contributors of Better README, such a
 
 | The user asks to                             | Do                                                                 |
 | -------------------------------------------- | ------------------------------------------------------------------ |
+| Explain a release or migration | [Write release guidance](#write-release-guidance) |
 | Prepare an issue or pull request | [Prepare a contribution](#prepare-a-contribution) |
 | Assess one README | [Review the named document](#help-a-maintainer-assess-a-readme) |
 | Review or audit the documentation            | [Audit](#audit), then report without changing a file               |
@@ -115,7 +117,7 @@ Each finding has a `rule`, a `level`, a `file`, a `line`, and a `message`. The e
 - `1`: an error-level finding
 - `2`: the invocation is wrong or the checker fails, and the standard error says why
 
-Read `unavailable` even after exit code 0. Identify which files the checker could not assess and what still needs review. Leave conclusions about those paths open.
+Read `unavailable` even after exit code 0. Identify which files the checker could not assess and what still needs review. Leave conclusions about those paths open. If a history requests a version comparison, inspect `histories[].current.status`. Treat `source-unavailable` and `unknown-first-release` as unknown even after a successful run.
 
 Without Node.js, apply the "Checked rules" of [`RULES.md`](./RULES.md) by hand.
 
@@ -142,6 +144,10 @@ A documented task that doesn't exist may be a missing task: that's a finding abo
 Run the checker again after the fixes. The work is done when you explained every remaining finding to the user, with the decision it waits for. A missing license keeps the exit code at `1`: that's the right result until the maintainers decide.
 
 Then report what you changed, what remains, and why.
+
+## Write release guidance
+
+Read the [release guide](./guide/releases.md). Compare the previous and proposed behavior. Describe the affected reader, action, check and recovery limits. Keep future changes separate from published ones. Never infer a release date or compatibility promise. Record unavailable evidence. Separate historical examples from active instructions before checking them.
 
 ## Prepare a contribution
 
