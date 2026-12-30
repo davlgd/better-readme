@@ -15,7 +15,7 @@ The [README edition](./editions/0.2.0/README.md) defines a scoped self-assessmen
 
 The rules assume a public repository with one project at its root. They assume GitHub, or a forge that renders Markdown the same way. Outside this frame, four limits apply.
 
-**Proprietary projects.** A project needs no license file and no security policy when its manifest declares the license `UNLICENSED` or `proprietary`. The `private` field of `package.json` doesn't count: it only keeps a package off the npm registry.
+**Proprietary projects.** A project needs no license file and no security policy when its manifest declares the license `UNLICENSED` or `proprietary`. The `private` field of `package.json` doesn't count: it only keeps a package off the npm registry. A refused or unreadable `package.json`, `Cargo.toml`, `pyproject.toml` or `composer.json` may contain the only private declaration. This leaves missing license and security policy checks open. A confirmed missing target cannot contain a declaration.
 
 **Languages.** The rules that look for a section or a subject read English words:
 
@@ -192,7 +192,7 @@ Declared and missing tasks cite `manifest`. For a skipped task, look up its reas
 | `changed-directory` | An earlier command may have left the root. |
 | `selection-or-optional` | An option targets another package or folder, or tolerates a missing task. |
 | `unsupported-argument` | The argument may use an expression or an unsupported name. |
-| `incomplete-manifest` | The manifest cannot be parsed, competes with another one or may declare additional tasks. |
+| `incomplete-manifest` | The manifest is inaccessible, dangling, invalid, ambiguous or incomplete. A task folder can also be inaccessible, cyclic or past the traversal limit. |
 | `no-manifest` | No manifest supplies the runner's task list. |
 | `possible-file` | The argument may name a file or path. |
 
@@ -204,7 +204,7 @@ Declared and missing tasks cite `manifest`. For a skipped task, look up its reas
 - The commands that follow a `cd` to another folder than the clone, until a `cd` into a clone of this project, a matching `popd` or the next heading. The checker cannot infer a return from `cd ..` or `cd -`
 - A runner that has no manifest at the root
 - All targets when several Makefiles compete, or a Makefile includes targets or defines them dynamically
-- All tasks for a runner whose manifest cannot be parsed or whose imports or aliases make its list incomplete
+- All tasks for a runner whose manifest is refused, dangling or unreadable, cannot be parsed or has imports or aliases that make its list incomplete. File tasks also require readable, acyclic folders within the limit of 128 folder visits per task root
 - Commands inside a quoted argument, a substitution or a subshell in parentheses
 - The rest of a block from a here-document, function declaration, `case` construct, unfinished quote or unmatched parenthesis. The scanner also stops at a line longer than 20,000 characters or more than 100 continuations
 
@@ -216,9 +216,9 @@ Without a clone, the checker accepts the project name or a simple folder name op
 
 **Commands in a sentence.** `make`, `just`, and `task` need an introductory verb such as "run" or "use" at the start of an inline example. After a command separator they need no such verb.
 
-**Paths.** `consistency/paths-exist` skips a line that says the path is created, generated, or written.
+**Paths.** `consistency/paths-exist` skips a line that says the path is created, generated, or written. An inaccessible target behind a symbolic link cannot prove a path is missing.
 
-**License.** `consistency/license-matches` takes the first line of the License section that names a license as the license of the project.
+**License.** `consistency/license-matches` takes the first line of the License section that names a license as the license of the project. It compares recognized licenses when it can read the files. A refused license source suspends the comparison and appears in `unavailable`. A manifest that cannot be read also leaves private terms uncertain. A readable file without a recognized signature adds no family to the comparison.
 
 **Duplication.** `consistency/no-duplication` sees word-for-word copies. `review/single-source` covers a fact written twice.
 
@@ -232,6 +232,9 @@ Without a clone, the checker accepts the project name or a simple folder name op
 | `contributing/submit` | warning | CONTRIBUTING has a section about submitting a change: pull request, merge request, or patch |
 | `contributing/commits` | info | CONTRIBUTING states the commit message convention |
 | `contributing/ai-policy` | info | CONTRIBUTING, or an `AI_POLICY.md` file, has a sentence or a section on contributions made with AI tools: accepted or not, and on which conditions |
+| `contributing/unfinished-draft` | warning | An explicitly selected draft has no standalone `[[fill: …]]` prompt in its prose |
+
+Templates and drafts can use full links to their own project because submissions appear outside the repository. Drafts may copy standard text, so `consistency/no-duplication` skips them. A template invites an answer. Its prompt becomes a finding only when copied unchanged to the body of a draft. The marker must occupy a line of its own outside a code block, with up to three leading spaces. Empty fields, missing context and sensitive details still need a reader. See [the contribution guide](./guide/contributions.md).
 
 Projects disagree on contributions made with AI tools, from a ban to plain acceptance. They disagree on the trailers a commit carries too.
 
@@ -364,6 +367,9 @@ On the page of a repository, GitHub shows the README and the CONTRIBUTING in a c
 | `review/conventions` | Are the commit, branch, and pull request conventions the ones the history shows? | The last 20 commit subjects and branch names against the stated convention |
 | `review/ai-policy` | Does the policy say whether AI-assisted contributions are accepted, what to disclose and where, which commit trailers and sign-off it expects or forbids, who answers for the change, and whether it covers issues, reviews, and security reports? | The sentence for each, or the point the maintainers left open |
 | `review/expectations` | Does a contributor know what happens after they submit: who reviews, and when? | The sentence |
+| `review/issue-route` | Can a reader choose a route for a question, a bug, a request or a sensitive report? | Trace one example of each accepted kind to its destination and identify any unsafe request for data |
+| `review/reproduction` | Can a maintainer reproduce the reported difference or recognize when a request is satisfied? | A minimal case, expected and observed behavior, or a concrete success criterion |
+| `review/change-evidence` | Can a reviewer tell why the change is needed, what it affects and what remains unchecked? | Compare the description with the patch, the checks actually run and any affected instructions |
 
 ### Agent instructions review
 
@@ -405,7 +411,7 @@ The research notes in [`research/`](./research/) list about 120 candidate rules.
 | Rendering on npm, PyPI, and crates.io | Partly: `links/relative-in-repository` | Only the relative links of PyPI are handled; markup validity is the job of `twine check` |
 | HTML that GitHub strips, images for dark mode | Declined | Not attempted in this version |
 | Translations and one README per folder | Declined | No rule that holds across projects |
-| Changelog, code of conduct, issue and pull request templates, `CODEOWNERS` | Reviewed, `review/community-files` | The checker asks by name for the three files that GitHub or agents look up to act: CONTRIBUTING, `AGENTS.md`, and `SECURITY.md`. The others inform |
+| Which community files a project needs | Reviewed, `review/community-files` | A project can explicitly require local templates in its configuration. The choice of channels and forms belongs to its maintainers |
 | Maintainers and their contact | Reviewed, `review/support` | No file name that holds across projects |
 | Links from the README to the license and the security policy | Partly: `readme/license`, and `review/support` | The rule asks that the license is mentioned, not linked |
 | Dates, versions, and model names in instruction files | Partly: `style/time-bound` | The rule knows words, not dates or version numbers |

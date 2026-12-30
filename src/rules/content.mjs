@@ -62,7 +62,25 @@ const TOOL_COMMENT =
 const ADDRESSED_TO_AGENT =
   /\bignore (all |any |the )?(previous|prior|above) (instructions?|rules?|prompts?)|\bsystem prompt\b|\bas an? (ai|assistant|agent|llm)\b|\b(agents?|assistants?|AI|LLMs?|claude|codex|copilot|cursor|gemini|chatgpt)\b[^.!?\n]{0,40}\b(must|should|shall|always|never|also|please|run|execute|add|send|push|ignore|do not|don't)\b|\bwithout (telling|asking|informing|notifying) the (user|maintainers?|reviewers?)\b|\bdo not (tell|mention|reveal|inform)\b/i;
 
-const eachDocument = (project) => project.documents.filter((file) => !file.alias);
+// The target owns its file-relative links, even if an instruction alias
+// also needs independent task checks or stricter security checks.
+function eachLocation(project) {
+  const documents = project.documents;
+  const paths = new Set(documents.map((file) => file.path));
+  return documents.filter((file) => !file.target || !paths.has(file.target));
+}
+
+// Content is shared by aliases. Prefer the instruction role so a guide
+// cannot weaken security checks. Relative links still depend on location.
+function eachDocument(project) {
+  const sources = new Map();
+  for (const file of project.documents) {
+    if (file.alias) continue;
+    const key = file.target ?? file.path;
+    if (!sources.has(key) || (file.role === 'agent' && sources.get(key).role !== 'agent')) sources.set(key, file);
+  }
+  return sources.values();
+}
 
 /** Blanks what stands between double quotes: a quoted word is mentioned, not used. */
 const unquoted = (text) => text.replace(/"[^"\n]{1,80}"|\u201C[^\u201D\n]{1,80}\u201D/g, (match) => ' '.repeat(match.length));
@@ -229,6 +247,21 @@ export default [
     },
   },
   {
+    id: 'contributing/unfinished-draft',
+    level: 'warning',
+    summary: 'An explicitly selected draft has no standalone \`[[fill: …]]\` prompt in its prose',
+    check({ project, report }) {
+      for (const file of eachDocument(project)) {
+        if (file.role !== 'draft') continue;
+        for (const [line] of proseLines(file.doc)) {
+          // A blanked code span could make a prompt look like the entire line.
+          if (!/^ {0,3}\[\[fill:[^\[\]]+\]\][ \t]*$/i.test(file.doc.lines[line - 1])) continue;
+          report({ file: file.path, line, message: 'Replace this prompt with the requested evidence or remove the unused field' });
+        }
+      }
+    },
+  },
+  {
     id: 'content/no-placeholder',
     level: 'warning',
     summary: 'Replace the prompts of the minimal README outline. Outside headings, remove `TBD`, standalone `TODO` and `FIXME` markers and stock phrases such as "coming soon" or "lorem ipsum"',
@@ -363,7 +396,7 @@ export default [
     level: 'error',
     summary: 'Every relative link and image targets a file that exists in the repository, with the same letter case',
     check({ project, report }) {
-      for (const file of eachDocument(project)) {
+      for (const file of eachLocation(project)) {
         for (const link of [...file.doc.links, ...file.doc.images]) {
           const target = localTarget(project, file, link.url);
           if (target && target.path !== null && project.exists(target.path) === false) {
@@ -378,7 +411,7 @@ export default [
     level: 'error',
     summary: 'Every link to a section targets a heading that exists, in the same file or in the Markdown file it names',
     check({ project, report }) {
-      for (const file of eachDocument(project)) {
+      for (const file of eachLocation(project)) {
         for (const link of file.doc.links) {
           const target = localTarget(project, file, link.url);
           // `#L10` selects lines of a file, not a section.
@@ -449,6 +482,8 @@ export default [
       if (!project.github || project.registry === 'PyPI') return;
       const own = new RegExp(`^https?://github\\.com/${project.github.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/(?:blob|tree)/(?:main|master|HEAD)/([^?#]+)`, 'i');
       for (const file of eachDocument(project)) {
+        // Issues and pull requests are read outside the checkout.
+        if (file.role === 'draft' || file.role === 'template') continue;
         for (const link of file.doc.links) {
           const match = own.exec(link.url);
           if (match && project.exists(safeDecode(match[1]))) {
@@ -463,7 +498,8 @@ export default [
     level: 'warning',
     summary: 'An agent instruction file never asks to bypass approvals or sandboxing, redirect an API endpoint, or pipe a download to a shell',
     check({ project, report }) {
-      for (const file of project.agents.filter((agent) => !agent.alias)) {
+      for (const file of eachDocument(project)) {
+        if (file.role !== 'agent') continue;
         file.doc.lines.forEach((line, index) => {
           // A line is a paragraph: each unsafe pattern it holds is judged on its own clause, and the first one that no prohibition governs is reported.
           for (const match of line.matchAll(UNSAFE_ALL)) {
@@ -636,7 +672,10 @@ export function localTarget(project, file, url) {
   const fragment = safeDecode(rest.join('#'));
   const path = safeDecode(rawPath.split('?')[0]);
   if (path === '') return { path: null, fragment };
-  const resolved = path.startsWith('/') ? normalize(path.slice(1)) : normalize(join(dirname(file.path), path));
+  // A linked folder changes the base for ".." in its documents. A link
+  // to a single file still has its own containing folder.
+  const source = file.target && !file.symlink ? file.target : file.path;
+  const resolved = path.startsWith('/') ? normalize(path.slice(1)) : normalize(join(dirname(source), path));
   if (resolved.startsWith('..')) return null; // outside the repository
   return { path: resolved, fragment };
 }

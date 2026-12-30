@@ -6,16 +6,18 @@ These files have four readers: users, developers, contributors, and coding agent
 
 Start with the [writing guide](./guide/readme.md) or the [minimal outline](./templates/minimal-readme.md). To share your review, use the [versioned checklist and local badge](./editions/0.2.0/README.md).
 
+For your first contribution, read [our guidelines](./CONTRIBUTING.md). To write your own, follow the [contribution guide](./guide/contributions.md).
+
 The project provides:
 
-- [`RULES.md`](./RULES.md): 55 rules a script checks, and 27 rules to review by hand
+- [`RULES.md`](./RULES.md): 56 rules a script checks, and 30 rules to review by hand
 - [`bin/betterreadme.mjs`](./bin/betterreadme.mjs): the checker, which reports each finding with a file and a line
 - [`SKILL.md`](./SKILL.md): an [agent skill](https://agentskills.io/) to audit, fix, or write these files
 - [`templates/`](./templates/): the outline of each file
 
 ## Status
 
-Better README is at version 0.2.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
+Better README is at version 0.3.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
 
 The checker is read-only. The [test workflow](./.github/workflows/test.yml) runs the suite and checks this repository.
 
@@ -66,7 +68,7 @@ Run the checker from this folder. With a dot, it checks Better README itself:
 node bin/betterreadme.mjs .
 ```
 
-Look for zero errors and zero warnings in the final summary. This run reads the README, CONTRIBUTING, `AGENTS.md`, `SKILL.md`, the writing guide and the edition documents. It leaves out `RULES.md`, the outlines, and `research/`, which quote what the rules forbid.
+Look for zero errors and zero warnings in the final summary. This run reads the README, CONTRIBUTING, `AGENTS.md`, `SKILL.md`, the guides, the edition documents and the submission templates. It leaves out `RULES.md`, the outlines, and `research/`, which quote what the rules forbid.
 
 Replace the dot with the path of another repository to check it. The checker prints the findings by file, with their line, their level, and their rule. For example, for a repository with three problems:
 
@@ -97,12 +99,13 @@ A first run on an existing repository reports what it lacks before what's wrong 
 | --- | --- |
 | `--format json` | Prints a JSON report on the standard output, for scripts and agents |
 | `--fail-on warning` | Sets the lowest level that fails the run: `error`, the default, `warning`, or `info` |
+| `--draft change.md` | Adds a local Markdown issue or pull request draft, relative to the checked directory. Repeat for more drafts. |
 | `--config ci.json` | Reads the configuration from this file, relative to the current folder |
 | `--list-rules` | Prints every checked rule with its default level |
 | `--edition 0.2.0` | Selects the bundled README checklist, available with `--list-rules --format json`. Other editions are rejected offline. |
 | `--version` | Prints the version |
 
-Without `--config`, the checker reads the `.betterreadme.json` of the checked repository. With `--format json`, `--list-rules` also prints the reviewed rules, the options and the edition checklist.
+Without `--config`, the checker reads the `.betterreadme.json` of the checked repository. Keep it in a regular file. To use a shared configuration, give its path explicitly. With `--format json`, `--list-rules` also prints the reviewed rules, the options and the edition checklist.
 
 The exit code tells the result:
 
@@ -110,7 +113,7 @@ The exit code tells the result:
 - `1`: a finding reaches it
 - `2`: the invocation or the configuration is wrong, or the checker itself fails
 
-In a continuous integration job, run the checker with `--fail-on warning` to fail on any warning or error, including existing ones.
+In a continuous integration job, run the checker with `--fail-on warning` to fail on any warning or error, including existing ones. Read `unavailable` in JSON even after exit code 0. That code gives no assurance about files the checker could not read.
 
 The JSON report identifies the format with `formatVersion` and the checker with `version`. Its `review` field names the edition, scope and selected README. The status stays `unassessed` because the decision belongs to a reviewer. Use `--list-rules --format json` for the checklist.
 
@@ -151,11 +154,12 @@ One agent tried the skill on two repositories, twice:
 
 ## Configuration
 
-A `.betterreadme.json` file at the root of the checked repository sets three things:
+A `.betterreadme.json` file at the root of the checked repository configures the checker with these keys.
 
 - `rules`: the level of a rule, or `off`
 - `options`: the thresholds
-- `include`: other files to check
+- `include` lists other files to check
+- `documents` assigns roles to selected files, including [templates and drafts](./guide/contributions.md#check-a-draft-offline). The key requires version 0.3.0 or later
 
 ```json
 {
@@ -175,6 +179,13 @@ The checker rejects a configuration that holds:
 - An unknown key other than `$schema`
 - An unknown rule, or a value of the wrong type
 - An `include` path that doesn't exist in the repository, or is a symbolic link
+- A missing, repeated or linked `documents` path, or a file with a reserved role such as the README
+
+Automatic discovery can follow up to 16 symbolic links inside the repository for entry documents, manifests and licenses. The report lists paths it cannot read under `unavailable` in JSON or as “Unavailable local source” in text. A refused source leaves its presence unverified. A dangling link inside the repository has a missing target. Explicit document selections keep stricter path rules.
+
+For file tasks, the checker visits at most 128 folders per task root, counting the root. Folders beyond the limit also appear in `unavailable`.
+
+Linked instruction folders use the files listed under their real path. If discovery finds no matching files in a linked folder, the report lists that folder as unavailable. Check the real folder explicitly to include ignored instructions.
 
 ### Check other files
 
@@ -182,7 +193,7 @@ The checker rejects a configuration that holds:
 
 These files get the rules about structure, code blocks, links, consistency, secrets, hidden characters, and style. A comment addressed to an agent is reported there too.
 
-Five file names also get the rules of agent instruction files, such as `security/unsafe-instruction`: `SKILL.md`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, and `GEMINI.md`.
+The names `SKILL.md`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` and `GEMINI.md` get instruction checks such as `security/unsafe-instruction`. Matching files in the [instruction folders](./RULES.md#agent-instruction-files) keep these checks when included explicitly, even when ignored by Git.
 
 ### Thresholds
 
@@ -235,7 +246,9 @@ Several rounds of adversarial reviews then tested the rules, the checker, and th
 
 ## Support
 
-Ask a question or report a problem in the [issues](https://github.com/davlgd/better-readme/issues) of the repository.
+Keep sensitive details out of public issues. If you need a private contact, open an issue asking only how to reach the maintainer. Leave out the problem, affected systems and attachments.
+
+Use [issues](https://github.com/davlgd/better-readme/issues) for public [questions](./templates/issue-question.md), [bug reports](./templates/issue-bug.md) and [requests](./templates/issue-feature.md).
 
 ## Contributing
 
