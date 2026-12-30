@@ -191,7 +191,7 @@ Linked instruction folders use the files listed under their real path. If discov
 
 A link to a folder inside a rules directory is reported as unavailable. Discovery checks for unreadable folders and nested links up to eight levels deep within each rules directory. After 256 folders or 10,000 entries it reports the remaining inspection gap. These probes do not expand the file selection.
 
-Ignored files can escape discovery without a report, even in a rules directory. Without Git, so can files nested under more than four folders. Name each file in `include` to check it.
+Ignored files can escape discovery without a report, even in a rules directory. Without Git, so can files nested under more than four folders or inside `build`, `dist`, `out`, `target`, `vendor`, `third_party` or `node_modules`. Name each file in `include` to check it.
 
 ### Check other files
 

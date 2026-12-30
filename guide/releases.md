@@ -87,4 +87,6 @@ Check the heading levels by hand as well. Without a configured prefix, `### Rele
 
 Neither `source-unavailable` nor `unknown-first-release` fails the run by itself. A missing date appears as `null`. Check dates, tags and actual availability separately.
 
-A `history` checks entries. An `archive` holds other historical material. Both keep local link and security checks, and skip current task and inline path checks. Keep live instructions in a current guide. In a mixed guide, show an old command in a `text` block and put the active command in a shell block. Compare both behaviors against the relevant versions in a trusted environment.
+A `history` checks entries. An `archive` holds other historical material. Both skip current task and inline path checks. Other rules still apply, including links, security, structure, code blocks, style and duplication.
+
+Keep live instructions in a current guide. In a mixed guide, show an old command in a `text` block and put the active command in a shell block. Compare both behaviors against the relevant versions in a trusted environment.

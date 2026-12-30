@@ -175,7 +175,7 @@ test('a range cannot establish the latest release', () => {
 test('release-like headings at another level prevent a false match and a false mismatch', () => {
   for (const intro of ['# [4.3](./a.md)', '### [4.3] - 2026-03-16', '#### v4.3', '### 4.3 [YANKED]',
     '### v43 (2026-03-16)', '### **4.3.1**', '### `4.3`', '### __[4.3]__',
-    '### \\[4.3.1\\] - 2026-03-16', '### 4\\.3', '### v5: New engine', '### v5 [YANKED]', '4.3\n---', '<h2>4.3</h2>']) {
+    '### \\[4.3.1\\] - 2026-03-16', '### 4\\.3', '### v5: New engine', '### v5 [YANKED]', '### v5 - New engine', '### v5 (beta)', '4.3\n---', '<h2>4.3</h2>']) {
     for (const version of ['4.2', '4.3']) {
       const root = fixture({
         'changes.md': intro + '\n\n## 4.2\n\n### Fixed\n', 'a.md': 'Changes\n',
@@ -187,6 +187,19 @@ test('release-like headings at another level prevent a false match and a false m
       assert.equal(h.current.status, 'unknown-first-release');
       assert.deepEqual(releaseIssues(result), []);
     }
+  }
+});
+
+test('a linked prefix at the wrong level cannot establish version agreement', () => {
+  for (const version of ['4.2', '4.3']) {
+    const root = fixture({
+      'changes.md': '### [Client 4.3](./notes.md)\n\n## Client 4.2\n', 'notes.md': 'Notes\n',
+      'client/package.json': JSON.stringify({ version }),
+    });
+    const result = check(root, { documents: [{ ...selected, headingPrefix: 'Client' }] });
+    assert.deepEqual(result.histories[0].unrecognized, [1]);
+    assert.equal(result.histories[0].current.status, 'unknown-first-release');
+    assert.deepEqual(releaseIssues(result), []);
   }
 });
 
@@ -206,7 +219,7 @@ test('unsupported release boundaries still scope their category headings', () =>
 
 test('numbered categories remain ordinary headings within each release', () => {
   const root = fixture({
-    'changes.md': '## 4.2\n\n### 1. Features\n\n## 4.1\n\n### 1. Features\n\n### 1. Features\n\n### 2: Details\n\n### 3 [Notes]\n',
+    'changes.md': '## 4.2\n\n### 1. Features\n\n## 4.1\n\n### 1. Features\n\n### 1. Features\n\n### 2: Details\n\n### 3 [Notes]\n\n### 4 - Changes\n',
     'client/package.json': '{"version":"4.2"}',
   });
   const result = check(root, { documents: [selected] });
@@ -220,6 +233,8 @@ test('history options identify the invalid kind or value', () => {
     const documents = [{ ...history, kind: 'archive', [key]: value }];
     assert.throws(() => validateConfig({ documents }), new RegExp('Only a history can set ' + key));
   }
+  assert.throws(() => validateConfig({ documents: [{ ...history, versionsource: 'package.json' }] }),
+    /template, draft, history or archive.*path, kind, series, versionSource and headingPrefix/);
   for (const versionSource of ['../package.json', 'client/manifest.json']) {
     assert.throws(() => validateConfig({ documents: [{ ...history, versionSource }] }), /relative path.*package\.json.*versionSource/);
   }

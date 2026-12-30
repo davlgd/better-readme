@@ -101,7 +101,7 @@ export function validateDocuments(documents, source) {
         || Object.keys(item).some((key) => !['path', 'kind', 'series', 'versionSource', 'headingPrefix'].includes(key))
         || !['template', 'draft', 'history', 'archive'].includes(item.kind)
         || !localPath(item.path) || !/\.(md|markdown)$/i.test(item.path)) {
-      throw new ConfigError(`Expected a relative Markdown path and a supported document kind in "documents" in ${source}`);
+      throw new ConfigError(`Expected a relative Markdown path and a kind of template, draft, history or archive. Allowed keys in "documents" are path, kind, series, versionSource and headingPrefix in ${source}`);
     }
     for (const key of ['headingPrefix', 'series', 'versionSource']) {
       if (item[key] !== undefined && item.kind !== 'history') throw new ConfigError(`Only a history can set ${key} in ${source}`);
