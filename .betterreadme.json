@@ -1,3 +1,10 @@
 {
-  "include": ["SKILL.md", "guide", "editions/0.2.0"]
+  "include": ["SKILL.md", "guide", "editions/0.2.0"],
+  "documents": [
+    { "kind": "template", "path": "templates/issue-bug.md" },
+    { "kind": "template", "path": "templates/issue-feature.md" },
+    { "kind": "template", "path": "templates/issue-question.md" },
+    { "kind": "template", "path": "templates/pull-request.md" },
+    { "kind": "template", "path": "templates/pull-request-short.md" }
+  ]
 }

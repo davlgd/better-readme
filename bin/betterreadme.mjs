@@ -5,6 +5,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
+import { localPath } from '../src/documents.mjs';
 import { EDITION, checklist } from '../src/edition.mjs';
 import { check, ConfigError, DEFAULT_OPTIONS, LEVELS, loadConfig, RULES, VERSION } from '../src/engine.mjs';
 
@@ -17,6 +18,7 @@ Options:
   --format <human|json>   Output format (default: human). JSON goes to stdout only
   --fail-on <level>       Lowest level that fails the run: error, warning, or info (default: error)
   --config <file>         Configuration file (default: .betterreadme.json in the directory)
+  --draft <file>          Add a Markdown submission relative to the checked directory (repeatable)
   --list-rules            Print every checked rule with its default level, then exit;
                           with --format json, include reviews, options and the checklist
   --edition <version>     Select the README checklist (default: ${EDITION})
@@ -49,6 +51,7 @@ try {
       format: { type: 'string', default: 'human' },
       'fail-on': { type: 'string', default: 'error' },
       config: { type: 'string' },
+      draft: { type: 'string', multiple: true, default: [] },
       'list-rules': { type: 'boolean', default: false },
       edition: { type: 'string', default: EDITION },
       version: { type: 'boolean', default: false },
@@ -91,7 +94,15 @@ if (!existsSync(root) || !statSync(root).isDirectory()) fail(`"${root}" isn't a 
 
 let result;
 try {
-  result = check(root, loadConfig(root, values.config));
+  const config = loadConfig(root, values.config);
+  for (const value of values.draft) {
+    const path = value.replace(/^\.\//, '');
+    if (!localPath(path) || !/\.(md|markdown)$/i.test(path)) {
+      fail(`--draft ${JSON.stringify(value)} needs a relative Markdown path with forward slashes, without dot or parent segments, .git folders, colons or control characters`);
+    }
+    config.documents.push({ kind: 'draft', path });
+  }
+  result = check(root, config);
 } catch (error) {
   if (error instanceof ConfigError) fail(error.message);
   throw error;
@@ -115,6 +126,7 @@ if (values.format === 'json') {
     const position = String(finding.line).padStart(5);
     process.stdout.write(`${position}  ${paint(colors[finding.level], finding.level.padEnd(7))}  ${finding.message}  ${paint(2, finding.rule)}\n`);
   }
+  for (const path of result.unavailable) process.stdout.write(`Unavailable local source: ${path}\n`);
   const { error, warning, info } = result.counts;
   const checked = result.files.length > 0 ? result.files.join(', ') : 'no documentation file';
   process.stdout.write(`\nChecked ${checked}: ${error} error(s), ${warning} warning(s), ${info} info(s)\n`);
