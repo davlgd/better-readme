@@ -133,6 +133,13 @@ if (values.format === 'json') {
     process.stdout.write(`${position}  ${paint(colors[finding.level], finding.level.padEnd(7))}  ${printable(finding.message)}  ${paint(2, finding.rule)}\n`);
   }
   for (const path of result.unavailable) process.stdout.write(`Unavailable local source: ${printable(path)}\n`);
+  if (result.histories.length) process.stdout.write('Release dates and tags are unverified. Check them against the publication record.\n');
+  for (const { file, current, unrecognized } of result.histories) {
+    if (unrecognized.length) process.stdout.write(`\n${printable(file)}  Unrecognized release headings at lines ${unrecognized.join(', ')}\n`);
+    if (['source-unavailable', 'unknown-first-release'].includes(current.status)) {
+      process.stdout.write(`\n${printable(file)}  Version comparison unavailable (${current.status})\n`);
+    }
+  }
   const { error, warning, info } = result.counts;
   const checked = result.files.length > 0 ? result.files.map(printable).join(', ') : 'no documentation file';
   process.stdout.write(`\nChecked ${checked}: ${error} error(s), ${warning} warning(s), ${info} info(s)\n`);

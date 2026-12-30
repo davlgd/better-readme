@@ -162,8 +162,40 @@ export default [
     summary: 'Two headings of a file never share the same text, so each anchor stays stable',
     check({ project, report }) {
       for (const file of eachDocument(project)) {
-        const seen = new Map();
+        const general = new Map();
+        let section = general;
+        let pending;
+        let next = 0;
+        const boundaries = file.unrecognizedLines ?? [];
         for (const heading of file.doc.headings) {
+          // A skipped long heading may have no entry in the Markdown scanner.
+          while (boundaries[next] < heading.line) {
+            section = new Map();
+            next++;
+          }
+          // A history repeats subheadings such as “Fixed” in each release.
+          // Its release identifiers have a separate, case-sensitive rule.
+          if (file.releaseLines?.has(heading.line)) {
+            section = new Map();
+            continue;
+          }
+          // An Unreleased section may reuse categories, but repeating the heading itself is still ambiguous.
+          if (file.unreleasedLines?.has(heading.line)) {
+            section = new Map();
+            if (pending) {
+              report({ file: file.path, line: heading.line, message: `Unreleased repeats the heading of line ${pending}: keep pending changes in one section` });
+            } else {
+              pending = heading.line;
+            }
+            continue;
+          }
+          // An unsupported release can still introduce its own categories.
+          const boundary = boundaries[next] === heading.line;
+          if (boundary) {
+            section = new Map();
+            next++;
+          }
+          const seen = heading.level > 2 && !boundary ? section : general;
           const key = heading.plain.toLowerCase();
           if (!key) continue;
           if (seen.has(key)) {

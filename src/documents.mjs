@@ -98,10 +98,26 @@ export function validateDocuments(documents, source) {
   const seen = new Set();
   for (const item of documents) {
     if (!item || typeof item !== 'object' || Array.isArray(item)
-        || Object.keys(item).some((key) => !['path', 'kind'].includes(key))
-        || !['template', 'draft'].includes(item.kind)
+        || Object.keys(item).some((key) => !['path', 'kind', 'series', 'versionSource', 'headingPrefix'].includes(key))
+        || !['template', 'draft', 'history', 'archive'].includes(item.kind)
         || !localPath(item.path) || !/\.(md|markdown)$/i.test(item.path)) {
-      throw new ConfigError(`Expected a relative Markdown path and a kind of "template" or "draft" in "documents" in ${source}`);
+      throw new ConfigError(`Expected a relative Markdown path and a supported document kind in "documents" in ${source}`);
+    }
+    for (const key of ['headingPrefix', 'series', 'versionSource']) {
+      if (item[key] !== undefined && item.kind !== 'history') throw new ConfigError(`Only a history can set ${key} in ${source}`);
+    }
+    if (item.headingPrefix !== undefined && (typeof item.headingPrefix !== 'string'
+        || !item.headingPrefix || item.headingPrefix.length > 60 || item.headingPrefix.trim() !== item.headingPrefix
+        || /[\p{Cc}\u2028\u2029]/u.test(item.headingPrefix))) {
+      throw new ConfigError(`Use a headingPrefix of 1 to 60 characters without surrounding spaces, line breaks or control characters in ${source}`);
+    }
+    if (item.series !== undefined && (typeof item.series !== 'string'
+        || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(item.series))) {
+      throw new ConfigError(`Use a series of 1 to 96 letters, digits, dots, underscores or hyphens, starting with a letter or digit in ${source}`);
+    }
+    if (item.versionSource !== undefined && (!localPath(item.versionSource)
+        || !/(^|\/)package\.json$/.test(item.versionSource))) {
+      throw new ConfigError(`Use the relative path of a package.json inside the project as versionSource in ${source}`);
     }
     if (seen.has(item.path)) throw new ConfigError(`Duplicate document: ${item.path}`);
     seen.add(item.path);

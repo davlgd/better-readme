@@ -240,6 +240,38 @@ export default [
     },
   },
   {
+    id: 'history/unique-release',
+    level: 'error',
+    summary: 'A release identifier occurs once in a selected history or its explicitly shared series',
+    check({ project, report }) {
+      const series = new Map();
+      for (const history of project.histories) {
+        const scope = history.series ?? history;
+        if (!series.has(scope)) series.set(scope, new Map());
+        const seen = series.get(scope);
+        for (const { line, id } of history.entries) {
+          if (seen.has(id)) {
+            report({ file: history.file, line, message: `Release "${id}" was already listed at ${seen.get(id)}. Combine the entries or separate their release series` });
+          } else {
+            seen.set(id, `${history.file}:${line}`);
+          }
+        }
+      }
+    },
+  },
+  {
+    id: 'history/current-version',
+    level: 'error',
+    summary: 'When a history opts into a version comparison, its first published entry matches the exact version in the selected \`package.json\`',
+    check({ project, report }) {
+      for (const { current, entries, file } of project.histories) {
+        if (current.status !== 'mismatch') continue;
+        const { id, line } = entries[0];
+        report({ file, line, message: `First release "${id}" differs from "${current.version}" in ${current.source}. Check the entry, release order and selected manifest` });
+      }
+    },
+  },
+  {
     id: 'consistency/commands-exist',
     level: 'error',
     summary: 'Every task the documentation runs, such as `npm run lint` or `make test`, is declared in the manifest of its runner',
@@ -254,7 +286,8 @@ export default [
           const record = (status, reason) => taskChecks.push({ file: file.path, line, runner, status, reason });
           const declared = project.commands[runner];
           let skip;
-          if (isNested(file)) skip = 'nested-instructions';
+          if (file.historical) skip = 'historical';
+          else if (isNested(file)) skip = 'nested-instructions';
           else if (moved) skip = 'changed-directory';
           else if (ELSEWHERE.test(' ' + words.join(' '))) skip = 'selection-or-optional';
           else if (!/^[A-Za-z0-9_.:][A-Za-z0-9_.:-]*$/.test(name) || (runner === 'just' && !/^[A-Za-z_]/.test(name))) skip = 'unsupported-argument';
@@ -288,7 +321,7 @@ export default [
     summary: 'A path written as inline code, whose first folder exists in the repository, exists too, unless the text says to create it or Git ignores it',
     check({ project, report }) {
       for (const file of eachSource(project)) {
-        if (isNested(file)) continue;
+        if (file.historical || isNested(file)) continue;
         const reported = new Set();
         file.doc.lines.forEach((line, index) => {
           if (file.doc.kinds[index] !== 'prose' || NOT_YET_THERE.test(line)) return;
