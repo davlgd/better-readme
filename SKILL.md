@@ -15,6 +15,7 @@ This skill makes the entry documents of a repository useful to four readers: use
 - [Release guide](./guide/releases.md) for change histories, release highlights and migrations
 - [Organization guide](./guide/organization.md) for documentation types and component scopes
 - [Command guide](./guide/commands.md) for reviewing examples against local evidence
+- [Comparison guide](./guide/comparison.md) and [evaluation](./guide/evaluation.md) for reviewing changes and understanding coverage
 - [`templates/`](./templates/) with annotated outlines, a [minimal README](./templates/minimal-readme.md), contribution forms, release templates and documentation outlines
 
 Paths in this file are relative to the folder that holds it. The working directory is the repository to check, not this folder. Before you run the checker, build its absolute path from the path of this file.
@@ -25,6 +26,7 @@ The other files of this folder are for the contributors of Better README, such a
 
 | The user asks to                             | Do                                                                 |
 | -------------------------------------------- | ------------------------------------------------------------------ |
+| Review a change for regressions | [Compare two commits](#review-a-change) |
 | Review command examples | [Check command examples](#check-command-examples) |
 | Organize documentation or check scope | [Map the documents](#map-the-documents) |
 | Explain a release or migration | [Write release guidance](#write-release-guidance) |
@@ -33,6 +35,10 @@ The other files of this folder are for the contributors of Better README, such a
 | Review or audit the documentation            | [Audit](#audit), then report without changing a file               |
 | Fix or improve existing files                | [Audit](#audit), then [fix](#fix)                                  |
 | Write a file the repository doesn't have yet | [Investigate](#investigate), [write](#write), then [audit](#audit) |
+
+## Review a change
+
+Follow the [comparison guide](./guide/comparison.md) with a trusted checker and two local commits. Review each new occurrence, including suppressed ones. Trace every indeterminate result to its missing source. Report policy and selection changes separately. A clean comparison leaves earlier findings and the README assessment open.
 
 ## Check command examples
 
