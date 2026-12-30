@@ -1,6 +1,6 @@
 ---
 name: better-readme
-description: Write, audit, or fix the README, CONTRIBUTING, and AGENTS.md files of a software repository, with rules a script checks and rules to review by hand. Use when the user asks to create, improve, review, or lint a README, contribution guidelines, issue or pull request drafts, changelogs, release notes, migrations, or agent instruction files such as AGENTS.md or CLAUDE.md, or to make a repository ready for contributors and coding agents.
+description: Write, audit, or fix the README, CONTRIBUTING, and AGENTS.md files of a software repository, with rules a script checks and rules to review by hand. Use when the user asks to create, improve, review, or lint a README, contribution guidelines, issue or pull request drafts, changelogs, release notes, migrations, guides, references, or agent instruction files such as AGENTS.md or CLAUDE.md, or to make a repository ready for contributors and coding agents.
 compatibility: The checker needs Node.js 22 or later. Without it, apply the rules of RULES.md by hand.
 ---
 
@@ -13,7 +13,8 @@ This skill makes the entry documents of a repository useful to four readers: use
 - [Writing guide](./guide/readme.md) and [edition checklist](./editions/0.2.0/README.md) for a scoped review
 - [Contribution guide](./guide/contributions.md) for questions, reports and changes
 - [Release guide](./guide/releases.md) for change histories, release highlights and migrations
-- [`templates/`](./templates/) with annotated outlines, a [minimal README](./templates/minimal-readme.md), contribution forms and release templates
+- [Organization guide](./guide/organization.md) for documentation types and component scopes
+- [`templates/`](./templates/) with annotated outlines, a [minimal README](./templates/minimal-readme.md), contribution forms, release templates and documentation outlines
 
 Paths in this file are relative to the folder that holds it. The working directory is the repository to check, not this folder. Before you run the checker, build its absolute path from the path of this file.
 
@@ -23,6 +24,7 @@ The other files of this folder are for the contributors of Better README, such a
 
 | The user asks to                             | Do                                                                 |
 | -------------------------------------------- | ------------------------------------------------------------------ |
+| Organize documentation or check scope | [Map the documents](#map-the-documents) |
 | Explain a release or migration | [Write release guidance](#write-release-guidance) |
 | Prepare an issue or pull request | [Prepare a contribution](#prepare-a-contribution) |
 | Assess one README | [Review the named document](#help-a-maintainer-assess-a-readme) |
@@ -144,6 +146,10 @@ A documented task that doesn't exist may be a missing task: that's a finding abo
 Run the checker again after the fixes. The work is done when you explained every remaining finding to the user, with the decision it waits for. A missing license keeps the exit code at `1`: that's the right result until the maintainers decide.
 
 Then report what you changed, what remains, and why.
+
+## Map the documents
+
+Use the [documentation map](./guide/organization.md) to trace a reader's task. Identify the source, version and scope of each procedure. Use `--explain` to inspect coverage. Check nested instructions, skills and their references against the intended component. Record uncertain precedence and unresolved differences. A repeated prerequisite can keep a standalone procedure safe.
 
 ## Write release guidance
 
