@@ -1,5 +1,19 @@
 # Better README changes
 
+## 0.7.0
+
+Review two committed revisions with `--base` and `--head`. The checker reads the full tracked trees under one policy. Use `--only-new` to gate new occurrences, including new copies of an existing error. Lost evidence appears separately. Review the [comparison guide](./guide/comparison.md) before enabling the gate.
+
+The checker recognizes more counterexamples and French instructions in command examples. Check the [inventory guide](./guide/commands.md) when switching from a complete definition to a partial snapshot.
+
+A directory check can now report repeated missing tasks and inline paths that earlier versions missed. A `disable-next-line` directive on the first use no longer hides later copies in the same file. Those copies can fail a check that passed before. Correct them or explain each remaining exception with a separate directive.
+
+Pass the directory to check explicitly if your job relies on `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE`. The checker now ignores these overrides. Each Git call has a 30-second limit. A timeout ends the check with exit code 2.
+
+Check links to named revisions of the same repository separately. The checker now leaves recognized host routes out of local path checks. A short repository name in a manifest can also trigger new advice about relative links.
+
+Update any bundled checker before using the new flags. The README edition remains 0.2.0.
+
 ## 0.6.0
 
 Check example options against [reviewed command data](./guide/commands.md). Read `interfaceChecks` in JSON for valid, deprecated, invalid and skipped examples. The checker uses its own argument definitions for the examples in this repository.

@@ -11,6 +11,7 @@ Start with the [writing guide](./guide/readme.md) or the [minimal outline](./tem
 | Make a first contribution | [Our guidelines](./CONTRIBUTING.md) |
 | Write guidelines, issues or pull requests | [Contribution guide](./guide/contributions.md) |
 | Upgrade or explain a release | [Changes](./CHANGELOG.md) and [migration guide](./guide/releases.md) |
+| Catch a regression in a proposed change | [Compare two commits](./guide/comparison.md) and [read the evaluation](./guide/evaluation.md) |
 | Check command examples | [Command inventories and their limits](./guide/commands.md) |
 | Organize guides, translations or instructions | [Documentation map and file selection](./guide/organization.md) |
 
@@ -23,7 +24,7 @@ The project provides:
 
 ## Status
 
-Better README is at version 0.6.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
+Better README is at version 0.7.0. It has no package on a registry: clone [its repository](https://github.com/davlgd/better-readme) to use it.
 
 The checker is read-only. The [test workflow](./.github/workflows/test.yml) runs the suite and checks this repository.
 
@@ -56,7 +57,7 @@ On ten repositories tried during the reviews, the rules that compare text and re
 
 The checker needs [Node.js](https://nodejs.org/) 22 or later, and no dependency.
 
-It calls Git, when the repository uses it, to list the files and to know which ones are committed or ignored. It turns off the hooks and the file monitor of the repository for these calls.
+It calls Git, when the repository uses it, to list files, identify committed or ignored paths and read selected revisions. It turns off the hooks and the file monitor of the repository for these calls.
 
 ## Installation
 
@@ -106,6 +107,9 @@ A first run on an existing repository reports what it lacks before what's wrong 
 | --- | --- |
 | `--format json` | Prints a JSON report on the standard output, for scripts and agents |
 | `--fail-on warning` | Sets the lowest level that fails the run: `error`, the default, `warning`, or `info` |
+| `--base HEAD^` | Checks two local commits with one policy. Run at the repository root. |
+| `--head HEAD` | Selects the second commit for `--base`. Defaults to `HEAD`. |
+| `--only-new` | With `--base`, fails on new occurrences at the chosen level, including suppressed copies. |
 | `--explain` | Shows selected files, exclusions, limitations, inventories and command checks. JSON always includes them. |
 | `--draft change.md` | Adds a local Markdown issue or pull request draft, relative to the checked directory. Repeat for more drafts. |
 | `--config ci.json` | Reads the configuration from this file, relative to the current folder |
@@ -115,17 +119,21 @@ A first run on an existing repository reports what it lacks before what's wrong 
 
 Without `--config`, the checker reads the `.betterreadme.json` of the checked repository. Keep it in a regular file. To use a shared configuration, give its path explicitly. With `--format json`, `--list-rules` also prints the reviewed rules, the options and the edition checklist.
 
-The exit code tells the result:
+The exit code describes the selected check.
 
-- `0`: no finding reaches the failing level
-- `1`: a finding reaches it
-- `2`: the invocation or the configuration is wrong, or the checker itself fails
+- `0` means the check passed at the requested level.
+- `1` means a finding reached that level. The default check counts active findings. With `--only-new`, only new occurrences count, including suppressed ones. Existing errors can remain even when this check passes.
+- `2` means an invalid invocation or configuration, an unavailable comparison, a Git timeout or an internal failure.
 
-In a continuous integration job, run the checker with `--fail-on warning` to fail on any warning or error, including existing ones. Read `unavailable` in JSON even after exit code 0. That code gives no assurance about files the checker could not read. For each requested version comparison, check `histories[].current.status` too. Both `source-unavailable` and `unknown-first-release` leave it undecided.
+For a new-only check, read `comparison.changes` and `comparison.gate`. The ordinary `findings` list includes existing findings and leaves out suppressed occurrences.
+
+For a full continuous integration check, use `--fail-on warning` without `--only-new` to fail on any active warning or error, including existing ones. Read `unavailable` in JSON even after exit code 0. That code gives no assurance about files the checker could not read. For each requested version comparison, check `histories[].current.status` too. Both `source-unavailable` and `unknown-first-release` leave it undecided.
 
 For each group with a requested version, check `selection.groups[].status` too. Both `mismatch` and `unavailable` leave task and inline path checks open. Review empty groups, `selection.skippedPaths` and `selection.unmatchedExclusions` before trusting the coverage. Inspect `interfaces[].status` for unavailable command inventories and `interfaceChecks` for skipped examples.
 
 The JSON report identifies the format with `formatVersion` and the checker with `version`. Its `review` field names the edition, scope and selected README. The status stays `unassessed` because the decision belongs to a reviewer. Use `--list-rules --format json` for the checklist.
+
+For a pull request, [compare two local commits](./guide/comparison.md). Changed scripts can break instructions in unchanged guides. Keep the checker separate from the revisions being reviewed. Look for lost evidence before relying on a passing gate.
 
 See [task evidence](./RULES.md#consistency-with-the-repository) in `taskChecks` for skipped tasks and their reasons.
 

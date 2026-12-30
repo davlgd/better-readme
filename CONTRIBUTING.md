@@ -47,7 +47,7 @@ Three properties of the checker never change:
 - It never uses the network
 - It never runs a command that the checked repository documents or defines
 
-It calls Git through one function, which turns off the hooks and the file monitor of the repository.
+It calls Git through [one function](./src/git.mjs), which turns off the hooks and the file monitor of the repository. Comparisons read tracked files through [the same discovery code](./src/project.mjs). Preserve each occurrence before grouping findings and applying directives. Test a move, a copy and a lost source when changing the comparison.
 
 ## Check your change
 
