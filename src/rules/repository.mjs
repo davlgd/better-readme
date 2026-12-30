@@ -55,11 +55,14 @@ const LICENSE_NAMES = [
 
 const eachDocument = (project) => project.documents.filter((file) => !file.alias);
 // A shared guide and instruction file can have different security rules.
-// Each physical source needs only one pass for a given task context.
-function* eachSource(project) {
+// Aliases can share a working directory without sharing a group's
+// command inventory or its language and platform labels.
+function* eachSource(project, by = 'group') {
   const seen = new Set();
   for (const file of eachDocument(project)) {
-    const key = JSON.stringify([file.target ?? file.path, isNested(file), file.group?.name]);
+    const scope = file.group?.scope ?? (isNested(file) ? null : '.');
+    const context = by === 'scope' ? [scope, file.group?.version] : [isNested(file), file.group?.name];
+    const key = JSON.stringify([file.target ?? file.path, ...context]);
     if (seen.has(key)) continue;
     seen.add(key);
     yield file;
@@ -279,7 +282,7 @@ export default [
     level: 'error',
     summary: 'Every task the documentation runs, such as `npm run lint` or `make test`, is declared in the manifest of its runner',
     check({ project, report, taskChecks }) {
-      for (const file of eachSource(project)) {
+      for (const file of eachSource(project, 'scope')) {
         const context = project.context(file);
         const scope = file.group?.scope ?? (isNested(file) ? null : '.');
         const reported = new Set();
@@ -326,7 +329,7 @@ export default [
     level: 'info',
     summary: 'A path written as inline code, whose first folder exists in the repository, exists too, unless the text says to create it or Git ignores it',
     check({ project, report }) {
-      for (const file of eachSource(project)) {
+      for (const file of eachSource(project, 'scope')) {
         if (file.historical || (isNested(file) && !file.group?.scope)) continue;
         const context = project.context(file);
         if (file.group?.version && file.group.version !== context.pkg?.version) continue;
@@ -341,7 +344,7 @@ export default [
             // A path relative to the folder of the file isn't a root path.
             if (!file.group?.scope && project.exists(`${file.path}/../${path}`) !== false) continue;
             // A path Git ignores holds generated or local files, which exist only after a build or a run.
-            if (context.isIgnored(path.replace(/\/$/, ''))) continue;
+            if (context.isIgnored(path.replace(/\/$/, ''), path.endsWith('/'))) continue;
             reported.add(path);
             report({ file: file.path, line: index + 1, message: `\`${span.text}\` doesn't exist, although \`${first}/\` does: fix the path, or remove it` });
           }

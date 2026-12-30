@@ -1,5 +1,5 @@
-// Named groups annotate the existing selection. They never disable the default
-// checks or turn an instruction file into a less restrictive document.
+// Named groups keep default documents and their instruction roles. The
+// scope, version and labels can leave task, path and copy checks open.
 import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
