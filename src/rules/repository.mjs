@@ -145,7 +145,7 @@ function* commandLines(project, file) {
     }
     if (tool === 'cd' || tool === 'pushd') {
       // A bare name in a sentence usually mentions the command.
-      if (words.length === 1 && before !== undefined && !INTRODUCES_COMMAND.test(before)) continue;
+      if (words.length === 1 && before !== undefined) continue;
       if (tool === 'pushd') directories.push(moved);
       const target = folder(arg);
       if (target === '.') continue;

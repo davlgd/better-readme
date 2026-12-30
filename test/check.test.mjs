@@ -107,6 +107,7 @@ const CASES = [
   ['contributing/unfinished-draft', { 'change.md': '## Checks\n\n   [[Fill: Evidence]] \n', '.betterreadme.json': '{"documents":[{"path":"change.md","kind":"draft"}]}' }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd ~/projects\ngit clone https://example.org/tidepool.git\ncd tidepool\nnpm run missing') }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + '\nNo need to `cd` anywhere. Run `npm run missing`.\n' }],
+  ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + "\nYou don't need to use `cd`. Run `npm run missing`.\n" }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING + '\nThe `popd` builtin is optional. Run `npm run missing`.\n' }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'time npm run missing') }],
   ['consistency/commands-exist', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cd ~/projects\ngit clone https://example.org/tidepool.git app\ncd app\nnpm run missing') }],
@@ -297,7 +298,9 @@ const ACCEPTED = [
   ['a directory change after a here-document', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cat > .env <<EOF\nPORT=3\nEOF\ncd docs\n```\n\n```bash\nnpm run serve'), 'docs/index.md': '' }],
   ['a directory change after a multiline string', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'echo "start\nend" && cd docs\n```\n\n```bash\nnpm run serve'), 'docs/index.md': '' }],
   ['competing build files', { 'README.md': README.replace('npm install --global tidepool', 'make package'), Makefile: 'build:\n', GNUmakefile: 'package:\n' }],
-  ['quoted tasks', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'echo "npm run retired ; npm run missing"') }],
+  ['quoted tasks', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'echo "npm run retired ; npm run missing ; done"') }],
+  ['tasks in single quotes', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', "echo 'npm run retired ; npm run missing ; done'") }],
+  ['a directory change after an open operator', { 'README.md': README.replace('bash\nnpm install --global tidepool', 'console\n$ npm ci &&\n> cd web\n$ npm run dev'), 'web/package.json': '{}' }],
   ['a task shown in output', { 'README.md': README.replace('bash\nnpm install --global tidepool', 'console\n$ npm test\nnpm run missing') }],
   ['a task given as input', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'cat <<END\nnpm run gone\nEND') }],
   ['a file run by its name', { 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint', 'bun run cli.js'), 'cli.js': '' }],
@@ -685,4 +688,38 @@ test('imports keep missing target evidence incomplete', () => {
     'Taskfile.yml': 'includes:\n  web: ./web\n',
     'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint\nnpm test', 'make test\njust test\ntask web:test') });
   assert.deepEqual(check(root).taskChecks.map(({ reason }) => reason), Array(3).fill('incomplete-manifest'));
+});
+
+test('secondary prompts require an unfinished operator or keyword and preserve line numbers', () => {
+  const commands = [
+    '$ npm ci &&', '> npm run first', '$ npm run lint', '> npm run banner',
+    '$ npm run lint ||', '> npm run second', '$ cat data |', '> npm run third',
+    '$ for file in *.txt; do', '> npm run fourth', '> done',
+    '$ if true; then', '> npm run fifth', '> fi',
+    "$ echo 'ignored &&'", '> npm run ignored', '$ echo do', '> npm run ignored',
+    '$ npm ci && # install first', '> npm run sixth', '$ if true; then # example', '> npm run seventh',
+    '$ npm ci && # install first', '> cd ./web', '$ npm run outside',
+  ].join('\n');
+  const root = repository({ ...CLEAN, 'README.md': README.replace('bash\nnpm install --global tidepool', 'console\n' + commands) });
+  const result = check(root);
+  assert.deepEqual(result.taskChecks.filter(({ status }) => status === 'missing').map(({ line }) => line), [9, 13, 15, 17, 20, 27, 29]);
+  assert.ok(result.taskChecks.some(({ line, reason }) => line === 32 && reason === 'changed-directory'));
+});
+
+test('the runner field identifies the common package script manifest', () => {
+  const commands = ['npm', 'pnpm', 'yarn', 'bun'].map((runner) => `${runner} run lint`).join('\n');
+  const root = repository({ ...CLEAN, 'CONTRIBUTING.md': CONTRIBUTING.replace('npm run lint\nnpm test', commands) });
+  assert.deepEqual(check(root).taskChecks.map(({ runner }) => runner), Array(4).fill('npm'));
+});
+
+test('secondary prompts inside nested bodies keep every command and directory move', () => {
+  const commands = [
+    '$ if true; then', '> npm ci', '> for file in *.txt; do', '> npm run first',
+    '> npm run second # missing', '> done', '>', '> cd web', '> fi',
+    '> npm run banner', '$ npm run dev',
+  ].join('\n');
+  const root = repository({ ...CLEAN, 'README.md': README.replace('bash\nnpm install --global tidepool', 'console\n' + commands),
+    'web/package.json': '{"scripts":{"dev":"dev"}}' });
+  assert.deepEqual(check(root).taskChecks.filter(({ file }) => file === 'README.md').map(({ line, status, reason }) => [line, status, reason]),
+    [[11, 'missing', 'manifest'], [12, 'missing', 'manifest'], [18, 'skipped', 'changed-directory']]);
 });

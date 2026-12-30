@@ -204,7 +204,18 @@ export function parseMarkdown(source) {
         fence.block.closed = true;
         fence = null;
       } else {
-        fence.block.content.push(fence.quoted ? line.replace(/^\s*(?:>\s?)+/, '') : line);
+        // Strip just the enclosing quotation. The next ">" can be a
+        // secondary shell prompt, a redirection or literal code.
+        let start = 0;
+        if (fence.depth) {
+          let offset = /^\s*/.exec(line)[0].length;
+          for (let depth = 0; depth < fence.depth && line[offset] === '>'; depth++) {
+            offset++;
+            if (line[offset] === ' ' || line[offset] === '\t') offset++;
+            start = offset;
+          }
+        }
+        fence.block.content.push(line.slice(start));
       }
       continue;
     }
@@ -242,7 +253,7 @@ export function parseMarkdown(source) {
       const info = opening[3].trim();
       const block = { line: number, endLine: number, info, lang: info.split(/[\s{,]/)[0].toLowerCase(), content: [], closed: false };
       codeBlocks.push(block);
-      fence = { marker: opening[2], block, quoted: opening[1].includes('>'), indent: opening[1].replace(/>\s?/g, '').length };
+      fence = { marker: opening[2], block, depth: opening[1].split('>').length - 1, indent: opening[1].replace(/>\s?/g, '').length };
       continue;
     }
 
